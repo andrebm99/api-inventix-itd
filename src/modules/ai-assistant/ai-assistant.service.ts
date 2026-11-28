@@ -23,6 +23,8 @@ import {
 import {
   type DecideRecommendationDto,
   DecisionRecomendacion,
+  type ListAbcQueryDto,
+  type ListPoliticasQueryDto,
   type RunForecastDto,
 } from './dto/ai-assistant.dto.js';
 
@@ -102,38 +104,385 @@ export class AiAssistantService {
     });
   }
 
-  async listAbcClassification(negocioId: string) {
-    return this.prisma.clasificacion_abc.findMany({
-      where: { negocio_id: negocioId },
-      include: {
-        producto: { select: { id: true, nombre: true, sku: true, precio_venta_base: true } },
-      },
-      orderBy: [{ calculado_el: 'desc' }, { valor_consumo: 'desc' }],
+  async listForecasts(negocioId: string, filters?: import('./dto/ai-assistant.dto.js').ListPronosticosQueryDto) {
+    const page = Math.max(1, Number(filters?.page) || 1);
+    const limit = Math.max(1, Math.min(500, Number(filters?.limit) || 10));
+    const offset = (page - 1) * limit;
+
+    const horizonteDias = Number(filters?.horizonteDias) || 30;
+    const ventanaHistoricaDias = Number(filters?.ventanaHistoricaDias) || 60;
+
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      'CALL sp_consultar_pronostico_demanda(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      negocioId,
+      filters?.productoId || null,
+      horizonteDias,
+      ventanaHistoricaDias,
+      filters?.categoriaId || null,
+      filters?.riesgoQuiebre || 'TODOS',
+      filters?.search?.trim() || null,
+      filters?.ordenarPor || 'QUIEBRE_ASC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f34 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const metricas = {
+      totalEnRiesgoQuiebre: rows.length > 0 ? Number(rows[0].f35 ?? rows[0].total_en_riesgo_quiebre ?? 0) : 0,
+      totalDeficitUnidades: rows.length > 0 ? Number(rows[0].f36 ?? rows[0].total_deficit_unidades_global ?? 0) : 0,
+      totalInversionRequerida: rows.length > 0 ? Number(rows[0].f37 ?? rows[0].total_inversion_requerida_global ?? 0) : 0,
+      horizonteDias,
+      ventanaHistoricaDias,
+    };
+
+    const data = rows.map((r) => {
+      const filaNro = Number(r.f0 ?? r.fila_nro ?? 1);
+      const productoId = r.f1 ?? r.producto_id;
+      const productoNombre = r.f2 ?? r.producto_nombre;
+      const productoSku = r.f3 ?? r.producto_sku;
+      const productoCodigoBarras = r.f4 ?? r.producto_codigo_barras;
+      const categoriaId = r.f5 ?? r.categoria_id;
+      const categoriaNombre = r.f6 ?? r.categoria_nombre;
+      const unidadMedidaSimbolo = r.f7 ?? r.unidad_medida_simbolo;
+      const costoPromedio = Number(r.f8 ?? r.costo_promedio ?? 0);
+      const precioVenta = Number(r.f9 ?? r.precio_venta ?? 0);
+      const stockTotal = Number(r.f10 ?? r.stock_total ?? 0);
+      const stockDisponible = Number(r.f11 ?? r.stock_disponible ?? 0);
+      const unidadesVendidasHistoricas = Number(r.f12 ?? r.unidades_vendidas_historicas ?? 0);
+      const diasConVentas = Number(r.f13 ?? r.dias_con_ventas ?? 0);
+      const horizonte = Number(r.f14 ?? r.horizonte_dias ?? horizonteDias);
+      const ventana = Number(r.f15 ?? r.ventana_historica_dias ?? ventanaHistoricaDias);
+      const demandaDiariaPromedio = Number(r.f16 ?? r.demanda_diaria_promedio ?? 0);
+      const demandaProyectada = Number(r.f17 ?? r.demanda_proyectada ?? 0);
+      const diasCobertura = Number(r.f18 ?? r.dias_cobertura ?? 999);
+      const fechaEstimadaQuiebre = r.f19 ?? r.fecha_estimada_quiebre ?? null;
+      const estadoPronostico = r.f20 ?? r.estado_pronostico ?? 'CUBIERTO';
+      const deficitProyectado = Number(r.f21 ?? r.deficit_proyectado ?? 0);
+      const inversionRequeridaEstimada = Number(r.f22 ?? r.inversion_requerida_estimada ?? 0);
+      const nivelConfianza = r.f23 ?? r.nivel_confianza ?? 'BAJA';
+      const proveedorSugeridoId = r.f24 ?? r.proveedor_sugerido_id ?? null;
+      const proveedorSugeridoNombre = r.f25 ?? r.proveedor_sugerido_nombre ?? null;
+      const proveedorLeadTimeDias = r.f26 != null ? Number(r.f26 ?? r.proveedor_lead_time_dias) : null;
+      const proveedorCostoCompra = r.f27 != null ? Number(r.f27 ?? r.proveedor_costo_compra) : null;
+      const recomendacionId = r.f28 ?? r.recomendacion_id ?? null;
+      const recomendacionEstado = r.f29 ?? r.recomendacion_estado ?? null;
+      const recomendacionCantidadSugerida = r.f30 != null ? Number(r.f30 ?? r.recomendacion_cantidad_sugerida) : null;
+      const recomendacionConfianza = r.f31 != null ? Number(r.f31 ?? r.recomendacion_confianza) : null;
+      const recomendacionMotivo = r.f32 ?? r.recomendacion_motivo ?? null;
+
+      let serieHistorica: Array<{ semanaAtras: number; etiqueta: string; unidades: number }> = [];
+      const rawSerie = r.f33 ?? r.serie_historica_json;
+      if (rawSerie) {
+        try {
+          const parsed = typeof rawSerie === 'string' ? JSON.parse(rawSerie) : rawSerie;
+          if (Array.isArray(parsed)) {
+            serieHistorica = parsed.map((item: any) => ({
+              semanaAtras: Number(item.semana_atras ?? item.semanaAtras ?? 0),
+              etiqueta: String(item.etiqueta ?? `Semana -${item.semana_atras}`),
+              unidades: Number(item.unidades ?? 0),
+            }));
+          }
+        } catch (e) {
+          this.logger.warn(`Error al parsear serie_historica_json para producto ${productoId}: ${e}`);
+        }
+      }
+
+      return {
+        filaNro,
+        productoId,
+        productoNombre,
+        productoSku,
+        productoCodigoBarras,
+        categoriaId,
+        categoriaNombre,
+        unidadMedidaSimbolo,
+        costoPromedio,
+        precioVenta,
+        stockTotal,
+        stockDisponible,
+        unidadesVendidasHistoricas,
+        diasConVentas,
+        horizonteDias: horizonte,
+        ventanaHistoricaDias: ventana,
+        demandaDiariaPromedio,
+        demandaProyectada,
+        diasCobertura,
+        fechaEstimadaQuiebre,
+        estadoPronostico,
+        deficitProyectado,
+        inversionRequeridaEstimada,
+        nivelConfianza,
+        proveedorSugeridoId,
+        proveedorSugeridoNombre,
+        proveedorLeadTimeDias,
+        proveedorCostoCompra,
+        recomendacionId,
+        recomendacionEstado,
+        recomendacionCantidadSugerida,
+        recomendacionConfianza,
+        recomendacionMotivo,
+        serieHistorica,
+      };
     });
+
+    if (filters?.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      metricas,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
   }
 
-  async listPolicies(negocioId: string, almacenId?: string) {
-    return this.prisma.politica_reposicion.findMany({
-      where: {
-        almacen: {
-          deleted_at: null,
-          sucursal: { negocio_id: negocioId, deleted_at: null },
-          ...(almacenId ? { id: almacenId } : {}),
+  async listAbcClassification(negocioId: string, filters?: ListAbcQueryDto) {
+    const page = Math.max(1, Number(filters?.page) || 1);
+    const limit = Math.max(1, Math.min(500, Number(filters?.limit) || 10));
+    const offset = (page - 1) * limit;
+
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      'CALL sp_listar_clasificacion_abc(?, ?, ?, ?, ?, ?, ?)',
+      negocioId,
+      filters?.clase || 'TODOS',
+      filters?.categoriaId || null,
+      filters?.search?.trim() || null,
+      filters?.ordenarPor || 'VALOR_DESC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f24 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const metricas = {
+      granTotalConsumo: rows.length > 0 ? Number(rows[0].f17 ?? rows[0].gran_total_consumo ?? 0) : 0,
+      totalClaseA: rows.length > 0 ? Number(rows[0].f18 ?? rows[0].total_clase_a ?? 0) : 0,
+      totalClaseB: rows.length > 0 ? Number(rows[0].f19 ?? rows[0].total_clase_b ?? 0) : 0,
+      totalClaseC: rows.length > 0 ? Number(rows[0].f20 ?? rows[0].total_clase_c ?? 0) : 0,
+    };
+
+    const data = rows.map((r) => {
+      const id = r.f1 ?? r.id;
+      const productoId = r.f2 ?? r.producto_id;
+      const productoNombre = r.f3 ?? r.producto_nombre;
+      const productoSku = r.f4 ?? r.producto_sku;
+      const productoCodigoBarras = r.f5 ?? r.producto_codigo_barras;
+      const categoriaId = r.f6 ?? r.categoria_id;
+      const categoriaNombre = r.f7 ?? r.categoria_nombre;
+      const unidadMedidaSimbolo = r.f8 ?? r.unidad_medida_simbolo;
+      const costoPromedio = Number(r.f9 ?? r.costo_promedio ?? 0);
+      const precioVenta = Number(r.f10 ?? r.precio_venta ?? 0);
+      const stockTotal = Number(r.f11 ?? r.stock_total ?? 0);
+      const stockDisponible = Number(r.f12 ?? r.stock_disponible ?? 0);
+      const clase = r.f13 ?? r.clase;
+      const valorConsumo = Number(r.f14 ?? r.valor_consumo ?? 0);
+      const porcentajeParticipacion = Number(r.f15 ?? r.porcentaje_participacion ?? 0);
+      const porcentajeAcumulado = Number(r.f16 ?? r.porcentaje_acumulado ?? 0);
+      const periodoInicio = r.f21 ?? r.periodo_inicio;
+      const periodoFin = r.f22 ?? r.periodo_fin;
+      const calculadoEl = r.f23 ?? r.calculado_el;
+
+      return {
+        filaNro: Number(r.f0 ?? r.fila_nro ?? 1),
+        id,
+        productoId,
+        productoNombre,
+        productoSku,
+        productoCodigoBarras,
+        categoriaId,
+        categoriaNombre,
+        unidadMedidaSimbolo,
+        costoPromedio,
+        precioVenta,
+        stockTotal,
+        stockDisponible,
+        clase,
+        valorConsumo,
+        porcentajeParticipacion,
+        porcentajeAcumulado,
+        periodoInicio,
+        periodoFin,
+        calculadoEl,
+        producto: {
+          id: productoId,
+          nombre: productoNombre,
+          sku: productoSku,
+          precio_venta_base: precioVenta,
         },
-      },
-      include: {
-        producto: { select: { id: true, nombre: true, sku: true } },
-        almacen: {
-          select: {
-            id: true,
-            nombre: true,
-            tipo: true,
-            sucursal: { select: { id: true, nombre: true } },
-          },
+        product: {
+          id: productoId,
+          name: productoNombre,
+          sku: productoSku,
         },
-      },
-      orderBy: { calculado_el: 'desc' },
+        classification: clase,
+        consumptionValue: valorConsumo,
+        participationPercentage: porcentajeParticipacion,
+        periodStart: periodoInicio,
+        periodEnd: periodoFin,
+        calculatedAt: calculadoEl,
+      };
     });
+
+    if (filters?.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      metricas,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
+  }
+
+  async listPolicies(negocioId: string, filters?: ListPoliticasQueryDto | string) {
+    const options: ListPoliticasQueryDto =
+      typeof filters === 'string'
+        ? { almacenId: filters, paginate: false }
+        : filters || {};
+
+    const page = Math.max(1, Number(options.page) || 1);
+    const limit = Math.max(1, Math.min(500, Number(options.limit) || 10));
+    const offset = (page - 1) * limit;
+
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      'CALL sp_listar_politicas_reposicion(?, ?, ?, ?, ?, ?, ?, ?)',
+      negocioId,
+      options.almacenId || null,
+      options.categoriaId || null,
+      options.estado || 'TODOS',
+      options.search?.trim() || null,
+      options.ordenarPor || 'URGENCIA_DESC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f29 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const data = rows.map((r) => {
+      const id = r.f1 ?? r.id;
+      const almacenId = r.f2 ?? r.almacen_id;
+      const almacenNombre = r.f3 ?? r.almacen_nombre;
+      const sucursalId = r.f4 ?? r.sucursal_id;
+      const sucursalNombre = r.f5 ?? r.sucursal_nombre;
+      const productoId = r.f6 ?? r.producto_id;
+      const productoNombre = r.f7 ?? r.producto_nombre;
+      const productoSku = r.f8 ?? r.producto_sku;
+      const productoCodigoBarras = r.f9 ?? r.producto_codigo_barras;
+      const categoriaId = r.f10 ?? r.categoria_id;
+      const categoriaNombre = r.f11 ?? r.categoria_nombre;
+      const unidadMedidaSimbolo = r.f12 ?? r.unidad_medida_simbolo;
+      const costoPromedio = Number(r.f13 ?? r.costo_promedio ?? 0);
+      const precioVenta = Number(r.f14 ?? r.precio_venta ?? 0);
+      const stockActual = Number(r.f15 ?? r.stock_actual ?? 0);
+      const stockReservado = Number(r.f16 ?? r.stock_reservado ?? 0);
+      const stockDisponible = Number(r.f17 ?? r.stock_disponible ?? 0);
+      const stockSeguridad = Number(r.f18 ?? r.stock_seguridad ?? 0);
+      const puntoReorden = Number(r.f19 ?? r.punto_reorden ?? 0);
+      const stockMaximo = Number(r.f20 ?? r.stock_maximo ?? 0);
+      const estadoReposicion = r.f21 ?? r.estado_reposicion;
+      const cantidadSugerida = Number(r.f22 ?? r.cantidad_sugerida ?? 0);
+      const inversionEstimada = Number(r.f23 ?? r.inversion_estimada ?? 0);
+      const proveedorSugeridoId = r.f24 ?? r.proveedor_sugerido_id;
+      const proveedorSugeridoNombre = r.f25 ?? r.proveedor_sugerido_nombre;
+      const proveedorLeadTimeDias =
+        r.f26 !== undefined && r.f26 !== null
+          ? Number(r.f26)
+          : r.proveedor_lead_time_dias !== undefined && r.proveedor_lead_time_dias !== null
+            ? Number(r.proveedor_lead_time_dias)
+            : null;
+      const proveedorCostoCompra =
+        r.f27 !== undefined && r.f27 !== null
+          ? Number(r.f27)
+          : r.proveedor_costo_compra !== undefined && r.proveedor_costo_compra !== null
+            ? Number(r.proveedor_costo_compra)
+            : null;
+      const calculadoEl = r.f28 ?? r.calculado_el;
+
+      return {
+        filaNro: Number(r.f0 ?? r.fila_nro ?? 1),
+        id,
+        almacenId,
+        almacenNombre,
+        sucursalId,
+        sucursalNombre,
+        productoId,
+        productoNombre,
+        productoSku,
+        productoCodigoBarras,
+        categoriaId,
+        categoriaNombre,
+        unidadMedidaSimbolo,
+        costoPromedio,
+        precioVenta,
+        stockActual,
+        stockReservado,
+        stockDisponible,
+        stockSeguridad,
+        puntoReorden,
+        stockMaximo,
+        estadoReposicion,
+        cantidadSugerida,
+        inversionEstimada,
+        proveedorSugeridoId,
+        proveedorSugeridoNombre,
+        proveedorLeadTimeDias,
+        proveedorCostoCompra,
+        calculadoEl,
+        safetyStock: stockSeguridad,
+        reorderPoint: puntoReorden,
+        maximumStock: stockMaximo,
+        calculatedAt: calculadoEl,
+        product: {
+          id: productoId,
+          name: productoNombre,
+          sku: productoSku,
+        },
+        warehouse: {
+          id: almacenId,
+          name: almacenNombre,
+        },
+        producto: {
+          id: productoId,
+          nombre: productoNombre,
+          sku: productoSku,
+        },
+        almacen: {
+          id: almacenId,
+          nombre: almacenNombre,
+        },
+      };
+    });
+
+    if (options.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
   }
 
   async decideRecommendation(tenant: TenantContext, id: string, dto: DecideRecommendationDto) {
@@ -346,55 +695,54 @@ export class AiAssistantService {
       }
     }
 
-    // 2. Clasificación ABC por valor de consumo
-    const abcItems = productos
-      .map((p) => {
-        const qty = totalOutByProduct.get(p.id) ?? 0;
-        const valorConsumo = Number((qty * Number(p.precio_venta_base)).toFixed(4));
-        return { productoId: p.id, valorConsumo };
-      })
-      .sort((a, b) => b.valorConsumo - a.valorConsumo);
+    // 2. Clasificación ABC vía Stored Procedure (Pareto 80/20)
+    await this.prisma.$executeRawUnsafe(
+      `SET @tot = 0; SET @ca = 0; SET @cb = 0; SET @cc = 0; SET @val = 0.0;`,
+    );
+    await this.prisma.$queryRawUnsafe(
+      `CALL sp_calcular_clasificacion_abc(?, ?, ?, @tot, @ca, @cb, @cc, @val);`,
+      negocioId,
+      ventanaDias,
+      periodoFin,
+    );
 
-    const totalValorConsumo = abcItems.reduce((acc, item) => acc + item.valorConsumo, 0);
-    const abcClassMap = new Map<string, clasificacion_abc_clase>();
-    let cumulative = 0;
-
-    await this.prisma.clasificacion_abc.deleteMany({
+    const abcSaved = await this.prisma.clasificacion_abc.findMany({
       where: { negocio_id: negocioId },
+      select: { producto_id: true, clase: true },
     });
-
-    const abcToCreate = abcItems.map((item) => {
-      cumulative += item.valorConsumo;
-      const pctIndividual =
-        totalValorConsumo > 0 ? Number(((item.valorConsumo / totalValorConsumo) * 100).toFixed(2)) : 0;
-      const pctCum = totalValorConsumo > 0 ? (cumulative / totalValorConsumo) * 100 : 100;
-
-      let clase: clasificacion_abc_clase = clasificacion_abc_clase.C;
-      if (item.valorConsumo > 0) {
-        if (pctCum <= 80) {
-          clase = clasificacion_abc_clase.A;
-        } else if (pctCum <= 95) {
-          clase = clasificacion_abc_clase.B;
-        }
-      }
-      abcClassMap.set(item.productoId, clase);
-
-      return {
-        negocio_id: negocioId,
-        producto_id: item.productoId,
-        periodo_inicio: periodoInicio,
-        periodo_fin: periodoFin,
-        clase,
-        valor_consumo: item.valorConsumo,
-        porcentaje_participacion: pctIndividual,
-      };
-    });
-
-    if (abcToCreate.length > 0) {
-      await this.prisma.clasificacion_abc.createMany({ data: abcToCreate });
+    const abcClassMap = new Map<string, clasificacion_abc_clase>();
+    for (const item of abcSaved) {
+      abcClassMap.set(item.producto_id, item.clase);
     }
 
     // 3. Evaluar políticas ROP y generar recomendaciones por sucursal
+    await this.prisma.$executeRawUnsafe(
+      `SET @pol = 0; SET @dem = 0; SET @reord = 0; SET @prom = 0.0;`,
+    );
+    await this.prisma.$queryRawUnsafe(
+      `CALL sp_calcular_politicas_reposicion_rop(?, ?, ?, ?, @pol, @dem, @reord, @prom);`,
+      negocioId,
+      null,
+      ventanaDias,
+      diasCoberturaObjetivo,
+    );
+
+    const allPoliticas = await this.prisma.politica_reposicion.findMany({
+      where: {
+        almacen: {
+          sucursal: { negocio_id: negocioId },
+        },
+      },
+    });
+    const politicasActualizadas = allPoliticas.length;
+    const politicasMap = new Map<
+      string,
+      { stock_seguridad: number | null; punto_reorden: number | null; stock_maximo: number | null }
+    >();
+    for (const pol of allPoliticas) {
+      politicasMap.set(`${pol.almacen_id}::${pol.producto_id}`, pol);
+    }
+
     const sucursales = await this.prisma.sucursal.findMany({
       where: {
         negocio_id: negocioId,
@@ -409,7 +757,6 @@ export class AiAssistantService {
       },
     });
 
-    let politicasActualizadas = 0;
     const recomendacionesGeneradas = [];
 
     for (const sucursal of sucursales) {
@@ -456,36 +803,15 @@ export class AiAssistantService {
           bestAgreement?.proveedor.lead_time_promedio_dias ??
           3;
 
-        const stockSeguridad = Math.ceil(avgDailyDemand * Math.max(1, Math.round(leadTimeDias * 0.5)));
-        const puntoReorden = Math.ceil(avgDailyDemand * leadTimeDias) + stockSeguridad;
-        const stockMaximo = puntoReorden + Math.ceil(avgDailyDemand * diasCoberturaObjetivo);
-
-        // Actualizar política en el almacén principal (o primero) de la sucursal
+        // Obtener los niveles calculados atómicamente por el Stored Procedure
         const primaryWarehouse =
           sucursal.almacen.find((a) => a.tipo === almacen_tipo.PRINCIPAL) ?? sucursal.almacen[0];
+        const polKey = `${primaryWarehouse.id}::${producto.id}`;
+        const polCalculada = politicasMap.get(polKey);
 
-        await this.prisma.politica_reposicion.upsert({
-          where: {
-            producto_id_almacen_id: {
-              producto_id: producto.id,
-              almacen_id: primaryWarehouse.id,
-            },
-          },
-          update: {
-            stock_seguridad: stockSeguridad,
-            punto_reorden: puntoReorden,
-            stock_maximo: stockMaximo,
-            calculado_el: new Date(),
-          },
-          create: {
-            producto_id: producto.id,
-            almacen_id: primaryWarehouse.id,
-            stock_seguridad: stockSeguridad,
-            punto_reorden: puntoReorden,
-            stock_maximo: stockMaximo,
-          },
-        });
-        politicasActualizadas += 1;
+        const stockSeguridad = polCalculada?.stock_seguridad ?? Math.ceil(avgDailyDemand * Math.max(1, Math.round(leadTimeDias * 0.5)));
+        const puntoReorden = polCalculada?.punto_reorden ?? (Math.ceil(avgDailyDemand * leadTimeDias) + stockSeguridad);
+        const stockMaximo = polCalculada?.stock_maximo ?? (puntoReorden + Math.ceil(avgDailyDemand * diasCoberturaObjetivo));
 
         const stockActual = stockByProduct.get(producto.id) ?? 0;
         if (avgDailyDemand <= 0 || stockActual > puntoReorden) {
@@ -559,7 +885,7 @@ export class AiAssistantService {
     }
 
     return {
-      clasificacionesAbcActualizadas: abcToCreate.length,
+      clasificacionesAbcActualizadas: abcSaved.length,
       politicasActualizadas,
       recomendacionesGeneradas,
     };

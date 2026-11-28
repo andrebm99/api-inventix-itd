@@ -22,6 +22,7 @@ import {
   CreateLoteDto,
   CreateProductoDto,
   CreateUnidadMedidaDto,
+  ListLotesQueryDto,
   UpdateCategoriaDto,
   UpdateLoteEstadoDto,
   UpdateProductoDto,
@@ -87,17 +88,42 @@ export class CatalogController {
 
   @TenantAuth('catalogo:read')
   @Get('productos')
-  @ApiOperation({ summary: 'Listar productos del negocio (búsqueda por nombre, SKU o código de barras)' })
+  @ApiOperation({ summary: 'Listar productos del negocio con paginación, filtros de stock y ordenamiento' })
   @ApiQuery({ name: 'search', required: false, type: String })
   @ApiQuery({ name: 'categoriaId', required: false, type: String })
+  @ApiQuery({ name: 'almacenId', required: false, type: String })
+  @ApiQuery({ name: 'estadoStock', required: false, enum: ['TODOS', 'DISPONIBLE', 'BAJO_STOCK', 'AGOTADO'] })
+  @ApiQuery({ name: 'claseAbc', required: false, enum: ['TODOS', 'A', 'B', 'C'] })
   @ApiQuery({ name: 'activo', required: false, type: Boolean })
+  @ApiQuery({ name: 'ordenarPor', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'paginate', required: false, type: Boolean })
   listProducts(
     @CurrentTenant() tenant: TenantContext,
     @Query('search') search?: string,
     @Query('categoriaId', new ParseUUIDPipe({ optional: true })) categoriaId?: string,
+    @Query('almacenId', new ParseUUIDPipe({ optional: true })) almacenId?: string,
+    @Query('estadoStock') estadoStock?: string,
+    @Query('claseAbc') claseAbc?: string,
     @Query('activo', new ParseBoolPipe({ optional: true })) activo?: boolean,
+    @Query('ordenarPor') ordenarPor?: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('paginate', new ParseBoolPipe({ optional: true })) paginate?: boolean,
   ) {
-    return this.catalogService.listProducts(tenant.negocioId, { search, categoriaId, activo });
+    return this.catalogService.listProducts(tenant.negocioId, {
+      search,
+      categoriaId,
+      almacenId,
+      estadoStock,
+      claseAbc,
+      activo,
+      ordenarPor,
+      page,
+      limit,
+      paginate,
+    });
   }
 
   @TenantAuth('catalogo:read')
@@ -156,13 +182,52 @@ export class CatalogController {
 
   @TenantAuth('catalogo:read')
   @Get('lotes')
-  @ApiOperation({ summary: 'Listar lotes de productos perecibles' })
+  @ApiOperation({ summary: 'Listar lotes con FEFO, días restantes, almacenes y paginación server-side' })
+  @ApiQuery({ name: 'almacenId', required: false, type: String })
   @ApiQuery({ name: 'productoId', required: false, type: String })
+  @ApiQuery({
+    name: 'estado',
+    required: false,
+    enum: ['TODOS', 'DISPONIBLE', 'POR_VENCER', 'VENCIDO', 'CUARENTENA', 'AGOTADO'],
+  })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({
+    name: 'ordenarPor',
+    required: false,
+    enum: [
+      'FEFO_ASC',
+      'FEFO_DESC',
+      'LOTE_ASC',
+      'LOTE_DESC',
+      'PRODUCTO_ASC',
+      'CANTIDAD_ASC',
+      'CANTIDAD_DESC',
+    ],
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'paginate', required: false, type: Boolean })
   listLots(
     @CurrentTenant() tenant: TenantContext,
+    @Query('almacenId', new ParseUUIDPipe({ optional: true })) almacenId?: string,
     @Query('productoId', new ParseUUIDPipe({ optional: true })) productoId?: string,
+    @Query('estado') estado?: string,
+    @Query('search') search?: string,
+    @Query('ordenarPor') ordenarPor?: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('paginate', new ParseBoolPipe({ optional: true })) paginate?: boolean,
   ) {
-    return this.catalogService.listLots(tenant.negocioId, productoId);
+    return this.catalogService.listLots(tenant.negocioId, {
+      almacenId,
+      productoId,
+      estado,
+      search,
+      ordenarPor,
+      page,
+      limit,
+      paginate,
+    });
   }
 
   @TenantAuth('catalogo:write')

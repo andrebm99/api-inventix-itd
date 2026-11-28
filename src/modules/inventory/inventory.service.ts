@@ -14,7 +14,12 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TenantContext } from '../../core/types/auth.types.js';
-import type { AnularMovimientoDto, CreateMovimientoDto, UpdateMovimientoDto } from './dto/inventory.dto.js';
+import type {
+  AnularMovimientoDto,
+  CreateMovimientoDto,
+  ListMovimientosQueryDto,
+  UpdateMovimientoDto,
+} from './dto/inventory.dto.js';
 
 export interface MovementLineInput {
   productoId: string;
@@ -147,55 +152,160 @@ export class InventoryService {
 
   async listMovements(
     negocioId: string,
-    filters?: {
-      tipo?: movimiento_tipo;
-      estado?: movimiento_estado;
-      sucursalId?: string;
-      almacenId?: string;
-      productoId?: string;
-    },
+    filters?: ListMovimientosQueryDto,
   ) {
-    return this.prisma.movimiento.findMany({
-      where: {
-        negocio_id: negocioId,
-        ...(filters?.tipo ? { tipo: filters.tipo } : {}),
-        ...(filters?.estado ? { estado: filters.estado } : {}),
-        ...(filters?.sucursalId ? { sucursal_id: filters.sucursalId } : {}),
-        ...(filters?.almacenId
+    const page = Math.max(1, Number(filters?.page || 1));
+    const limit = Math.min(500, Math.max(1, Number(filters?.limit || 10)));
+    const offset = (page - 1) * limit;
+
+    const fechaDesde = filters?.fechaDesde ? new Date(filters.fechaDesde) : null;
+    const fechaHasta = filters?.fechaHasta ? new Date(filters.fechaHasta) : null;
+
+    const rows: any[] = await this.prisma.$queryRawUnsafe(
+      `CALL sp_listar_movimientos(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      negocioId,
+      filters?.sucursalId || null,
+      filters?.almacenId || null,
+      filters?.tipo || null,
+      filters?.estado || null,
+      filters?.productoId || null,
+      filters?.proveedorId || null,
+      fechaDesde,
+      fechaHasta,
+      filters?.search?.trim() || null,
+      filters?.ordenarPor || 'FECHA_DESC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f28 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const data = rows.map((r) => {
+      const rawJson = r.f27 ?? r.detalles_json;
+      let rawDetalles: any[] = [];
+      if (typeof rawJson === 'string') {
+        try {
+          rawDetalles = JSON.parse(rawJson);
+        } catch {
+          rawDetalles = [];
+        }
+      } else if (Array.isArray(rawJson)) {
+        rawDetalles = rawJson;
+      }
+
+      const detalles = rawDetalles.map((d: any) => ({
+        id: d.detalle_id,
+        productoId: d.producto_id,
+        cantidad: Number(d.cantidad || 0),
+        costoUnitario: Number(d.costo_unitario || 0),
+        descuentoUnitario: Number(d.descuento_unitario || 0),
+        producto: {
+          id: d.producto_id,
+          sku: d.sku,
+          nombre: d.producto_nombre,
+        },
+        producto_lote: d.lote_id
           ? {
-              OR: [
-                { almacen_origen_id: filters.almacenId },
-                { almacen_destino_id: filters.almacenId },
-              ],
+              id: d.lote_id,
+              codigo_lote: d.codigo_lote,
+              fecha_vencimiento: d.fecha_vencimiento,
             }
-          : {}),
-        ...(filters?.productoId
+          : null,
+        lote: d.lote_id
           ? {
-              detalle_movimiento: {
-                some: { producto_id: filters.productoId },
-              },
+              id: d.lote_id,
+              codigoLote: d.codigo_lote,
+              fechaVencimiento: d.fecha_vencimiento,
             }
-          : {}),
-      },
-      include: {
-        sucursal: { select: { id: true, nombre: true } },
-        almacen_movimiento_almacen_origen_idToalmacen: {
-          select: { id: true, nombre: true, tipo: true },
-        },
-        almacen_movimiento_almacen_destino_idToalmacen: {
-          select: { id: true, nombre: true, tipo: true },
-        },
-        proveedor: { select: { id: true, razon_social: true, ruc: true } },
-        usuario: { select: { id: true, nombre: true } },
-        detalle_movimiento: {
-          include: {
-            producto: { select: { id: true, nombre: true, sku: true, codigo_barras: true } },
-            producto_lote: { select: { id: true, codigo_lote: true } },
-          },
-        },
-      },
-      orderBy: { fecha_registro: 'desc' },
+          : null,
+      }));
+
+      const id = r.f1 ?? r.id;
+      const negocioId = r.f2 ?? r.negocio_id;
+      const sucursalId = r.f3 ?? r.sucursal_id;
+      const sucursalNombre = r.f4 ?? r.sucursal_nombre;
+      const almacenOrigenId = r.f5 ?? r.almacen_origen_id;
+      const almacenOrigenNombre = r.f6 ?? r.almacen_origen_nombre;
+      const almacenOrigenTipo = r.f7 ?? r.almacen_origen_tipo;
+      const almacenDestinoId = r.f8 ?? r.almacen_destino_id;
+      const almacenDestinoNombre = r.f9 ?? r.almacen_destino_nombre;
+      const almacenDestinoTipo = r.f10 ?? r.almacen_destino_tipo;
+      const proveedorId = r.f11 ?? r.proveedor_id;
+      const proveedorNombre = r.f12 ?? r.proveedor_nombre;
+      const proveedorRuc = r.f13 ?? r.proveedor_ruc;
+      const usuarioId = r.f14 ?? r.usuario_id;
+      const usuarioNombre = r.f15 ?? r.usuario_nombre;
+      const usuarioCorreo = r.f16 ?? r.usuario_correo;
+      const tipo = r.f17 ?? r.tipo;
+      const estado = r.f18 ?? r.estado;
+      const motivo = r.f19 ?? r.motivo;
+      const codigoTransferencia = r.f20 ?? r.codigo_transferencia;
+      const movimientoReversoId = r.f21 ?? r.movimiento_reverso_id;
+      const fechaRegistro = r.f22 ?? r.fecha_registro;
+      const fechaAplicacion = r.f23 ?? r.fecha_aplicacion;
+      const totalItems = Number(r.f24 ?? r.total_items ?? 0);
+      const totalUnidades = Number(r.f25 ?? r.total_unidades ?? 0);
+      const costoTotalMovimiento = Number(r.f26 ?? r.costo_total_movimiento ?? 0);
+
+      return {
+        filaNro: Number(r.f0 ?? r.fila_nro ?? 1),
+        id,
+        negocioId,
+        sucursalId,
+        sucursal: sucursalId ? { id: sucursalId, nombre: sucursalNombre } : null,
+        almacenOrigenId,
+        almacenOrigen: almacenOrigenId
+          ? { id: almacenOrigenId, nombre: almacenOrigenNombre, tipo: almacenOrigenTipo }
+          : null,
+        almacenDestinoId,
+        almacenDestino: almacenDestinoId
+          ? { id: almacenDestinoId, nombre: almacenDestinoNombre, tipo: almacenDestinoTipo }
+          : null,
+        proveedorId,
+        proveedor: proveedorId
+          ? {
+              id: proveedorId,
+              razonSocial: proveedorNombre,
+              razon_social: proveedorNombre,
+              ruc: proveedorRuc,
+              nombre: proveedorNombre,
+            }
+          : null,
+        usuarioId,
+        usuario: usuarioId
+          ? { id: usuarioId, nombre: usuarioNombre, correo: usuarioCorreo }
+          : null,
+        tipo,
+        estado,
+        motivo,
+        codigoTransferencia,
+        movimientoReversoId,
+        fecha: fechaRegistro,
+        fechaRegistro,
+        fechaAplicacion,
+        totalItems,
+        totalUnidades,
+        costoTotalMovimiento,
+        detalles,
+        detalle_movimiento: detalles,
+      };
     });
+
+    if (filters?.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
   }
 
   async getMovement(negocioId: string, id: string) {
@@ -227,6 +337,15 @@ export class InventoryService {
     }
 
     return mov;
+  }
+
+  private extractErrorMessage(err: any, fallback: string): string {
+    const raw = err?.message || '';
+    const match =
+      raw.match(/Message:\s*`([^`]+)`/) ||
+      raw.match(/MESSAGE_TEXT\s*=\s*'([^']+)'/) ||
+      raw.match(/ERROR \d+ \(45000\):\s*([^\r\n]+)/);
+    return match && match[1] ? match[1].trim() : fallback;
   }
 
   async createMovement(tenant: TenantContext, dto: CreateMovimientoDto) {
@@ -262,6 +381,32 @@ export class InventoryService {
       }
     }
 
+    if (
+      dto.tipo === movimiento_tipo.ENTRADA_COMPRA &&
+      dto.completarInmediato &&
+      dto.proveedorId &&
+      dto.almacenDestinoId
+    ) {
+      return this.registrarCompraSp(tenant, dto, sucursalId);
+    }
+
+    if (
+      dto.tipo === movimiento_tipo.TRASLADO_INTERNO &&
+      dto.completarInmediato &&
+      dto.almacenOrigenId &&
+      dto.almacenDestinoId
+    ) {
+      return this.transferirAlmacenSp(tenant, dto);
+    }
+
+    if (
+      dto.tipo === movimiento_tipo.SALIDA_MERMA &&
+      dto.completarInmediato &&
+      dto.almacenOrigenId
+    ) {
+      return this.salidaMermaSp(tenant, dto);
+    }
+
     const created = await this.prisma.$transaction(async (tx) => {
       const mov = await this.createDraftMovementInTx(tx, {
         negocioId: tenant.negocioId,
@@ -292,6 +437,151 @@ export class InventoryService {
     }
 
     return created;
+  }
+
+  async registrarCompraSp(tenant: TenantContext, dto: CreateMovimientoDto, sucursalId: string) {
+    const payloadJson = JSON.stringify(
+      dto.detalles.map((d) => ({
+        producto_id: d.productoId,
+        cantidad: d.cantidad,
+        costo_unitario: d.costoUnitario ?? 0,
+        descuento_unitario: d.descuentoUnitario ?? 0,
+        codigo_lote: d.codigoLote || d.numeroLote || null,
+        fecha_fabricacion: d.fechaFabricacion || null,
+        fecha_vencimiento: d.fechaVencimiento || null,
+      })),
+    );
+
+    try {
+      await this.prisma.$queryRawUnsafe(
+        `CALL sp_registrar_compra(?, ?, ?, ?, ?, ?, ?, ?, @p_mov_id, @p_total, @p_items);`,
+        tenant.negocioId,
+        sucursalId,
+        dto.almacenDestinoId,
+        dto.proveedorId,
+        tenant.usuarioId,
+        'FACTURA',
+        dto.codigoTransferencia || dto.motivo || `COMPRA-${Date.now()}`,
+        payloadJson,
+      );
+
+      const outResult: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT @p_mov_id AS movimientoId, @p_total AS totalCompra, @p_items AS itemsProcesados;`,
+      );
+      const out = outResult?.[0] || {};
+      const movimientoId = out.movimientoId || out.f0;
+
+      const fullMov = await this.getMovement(tenant.negocioId, movimientoId);
+
+      this.eventEmitter.emit('inventory.movement.completed', {
+        negocioId: tenant.negocioId,
+        movimientoId: fullMov.id,
+        tipo: fullMov.tipo,
+      });
+
+      return fullMov;
+    } catch (err: any) {
+      const raw = err?.message || '';
+      if (raw.includes('45000') || raw.includes('Code: `1644`')) {
+        throw new BadRequestException(
+          this.extractErrorMessage(err, 'Error al registrar la compra en inventario'),
+        );
+      }
+      throw err;
+    }
+  }
+
+  async transferirAlmacenSp(tenant: TenantContext, dto: CreateMovimientoDto) {
+    const payloadJson = JSON.stringify(
+      dto.detalles.map((d) => ({
+        producto_id: d.productoId,
+        cantidad: d.cantidad,
+        lote_id: d.loteId || null,
+      })),
+    );
+
+    try {
+      await this.prisma.$queryRawUnsafe(
+        `CALL sp_transferir_almacen(?, ?, ?, ?, ?, ?, ?, @p_mov_id, @p_codigo_trf, @p_items, @p_total);`,
+        tenant.negocioId,
+        tenant.usuarioId,
+        dto.almacenOrigenId,
+        dto.almacenDestinoId,
+        dto.motivo?.trim() || null,
+        dto.codigoTransferencia?.trim() || null,
+        payloadJson,
+      );
+
+      const outResult: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT @p_mov_id AS movimientoId, @p_codigo_trf AS codigoTransferencia, @p_items AS itemsProcesados, @p_total AS totalUnidades;`,
+      );
+      const out = outResult?.[0] || {};
+      const movimientoId = out.movimientoId || out.f0;
+
+      const fullMov = await this.getMovement(tenant.negocioId, movimientoId);
+
+      this.eventEmitter.emit('inventory.movement.completed', {
+        negocioId: tenant.negocioId,
+        movimientoId: fullMov.id,
+        tipo: fullMov.tipo,
+      });
+
+      return fullMov;
+    } catch (err: any) {
+      const raw = err?.message || '';
+      if (raw.includes('45000') || raw.includes('Code: `1644`')) {
+        throw new BadRequestException(
+          this.extractErrorMessage(err, 'Error al ejecutar la transferencia de almacén'),
+        );
+      }
+      throw err;
+    }
+  }
+
+  async salidaMermaSp(tenant: TenantContext, dto: CreateMovimientoDto) {
+    const payloadJson = JSON.stringify(
+      dto.detalles.map((d) => ({
+        producto_id: d.productoId,
+        cantidad: d.cantidad,
+        lote_id: d.loteId || null,
+      })),
+    );
+
+    try {
+      await this.prisma.$queryRawUnsafe(
+        `CALL sp_salida_merma(?, ?, ?, ?, ?, ?, @p_mov_id, @p_items, @p_unidades, @p_perdida);`,
+        tenant.negocioId,
+        tenant.usuarioId,
+        dto.almacenOrigenId,
+        dto.almacenDestinoId || null,
+        dto.motivo?.trim() || 'Salida por merma y deterioro de mercadería',
+        payloadJson,
+      );
+
+      const outResult: any[] = await this.prisma.$queryRawUnsafe(
+        `SELECT @p_mov_id AS movimientoId, @p_items AS itemsProcesados, @p_unidades AS totalUnidades, @p_perdida AS costoTotalPerdida;`,
+      );
+      const out = outResult?.[0] || {};
+      const movimientoId = out.movimientoId || out.f0;
+
+      const fullMov = await this.getMovement(tenant.negocioId, movimientoId);
+
+      this.eventEmitter.emit('inventory.movement.completed', {
+        negocioId: tenant.negocioId,
+        movimientoId: fullMov.id,
+        tipo: fullMov.tipo,
+      });
+
+      return fullMov;
+    } catch (err: any) {
+      const raw = err?.message || '';
+      if (raw.includes('45000') || raw.includes('Code: `1644`')) {
+        throw new BadRequestException(
+          this.extractErrorMessage(err, 'Error al registrar la salida por merma'),
+        );
+      }
+      throw err;
+    }
   }
 
   async updateMovement(tenant: TenantContext, id: string, dto: UpdateMovimientoDto) {

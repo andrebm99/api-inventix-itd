@@ -5,6 +5,7 @@ import {
   Param,
   ParseBoolPipe,
   ParseEnumPipe,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -21,7 +22,7 @@ import { InventoryService } from './inventory.service.js';
 @ApiTags('Inventario, Stock (LPN) y Kárdex')
 @Controller()
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(private readonly inventoryService: InventoryService) { }
 
   // ==================== STOCK EN TIEMPO REAL ====================
 
@@ -61,12 +62,20 @@ export class InventoryController {
 
   @TenantAuth('inventario:read')
   @Get('movimientos')
-  @ApiOperation({ summary: 'Listar movimientos de kárdex con filtros' })
+  @ApiOperation({ summary: 'Listar movimientos de kárdex paginados con filtros multicriterio' })
   @ApiQuery({ name: 'tipo', required: false, enum: movimiento_tipo })
   @ApiQuery({ name: 'estado', required: false, enum: movimiento_estado })
   @ApiQuery({ name: 'sucursalId', required: false, type: String })
   @ApiQuery({ name: 'almacenId', required: false, type: String })
   @ApiQuery({ name: 'productoId', required: false, type: String })
+  @ApiQuery({ name: 'proveedorId', required: false, type: String })
+  @ApiQuery({ name: 'fechaDesde', required: false, type: String })
+  @ApiQuery({ name: 'fechaHasta', required: false, type: String })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'ordenarPor', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'paginate', required: false, type: Boolean })
   listMovements(
     @CurrentTenant() tenant: TenantContext,
     @Query('tipo', new ParseEnumPipe(movimiento_tipo, { optional: true })) tipo?: movimiento_tipo,
@@ -75,6 +84,14 @@ export class InventoryController {
     @Query('sucursalId', new ParseUUIDPipe({ optional: true })) sucursalId?: string,
     @Query('almacenId', new ParseUUIDPipe({ optional: true })) almacenId?: string,
     @Query('productoId', new ParseUUIDPipe({ optional: true })) productoId?: string,
+    @Query('proveedorId', new ParseUUIDPipe({ optional: true })) proveedorId?: string,
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('search') search?: string,
+    @Query('ordenarPor') ordenarPor?: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('paginate', new ParseBoolPipe({ optional: true })) paginate?: boolean,
   ) {
     return this.inventoryService.listMovements(tenant.negocioId, {
       tipo,
@@ -82,6 +99,14 @@ export class InventoryController {
       sucursalId,
       almacenId,
       productoId,
+      proveedorId,
+      fechaDesde,
+      fechaHasta,
+      search,
+      ordenarPor,
+      page,
+      limit,
+      paginate,
     });
   }
 

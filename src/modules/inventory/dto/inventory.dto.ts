@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { movimiento_tipo } from '@prisma/client';
+import { movimiento_estado, movimiento_tipo } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
@@ -173,5 +173,74 @@ export class UpdateMovimientoDto {
   @ValidateNested({ each: true })
   @Type(() => DetalleMovimientoItemDto)
   detalles?: DetalleMovimientoItemDto[];
+}
+
+export class ListMovimientosQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  sucursalId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  almacenId?: string;
+
+  @ApiPropertyOptional({ enum: movimiento_tipo })
+  @IsOptional()
+  @IsString()
+  tipo?: movimiento_tipo | string;
+
+  @ApiPropertyOptional({ enum: movimiento_estado })
+  @IsOptional()
+  @IsString()
+  estado?: movimiento_estado | string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  productoId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  proveedorId?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-01T00:00:00' })
+  @IsOptional()
+  @IsString()
+  fechaDesde?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-21T23:59:59' })
+  @IsOptional()
+  @IsString()
+  fechaHasta?: string;
+
+  @ApiPropertyOptional({ example: 'rotura vitrina' })
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ enum: ['FECHA_DESC', 'FECHA_ASC', 'TIPO_ASC', 'ESTADO_ASC'] })
+  @IsOptional()
+  @IsString()
+  ordenarPor?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 10 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  paginate?: boolean;
 }
 

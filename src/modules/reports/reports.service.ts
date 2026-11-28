@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   almacen_tipo,
   movimiento_estado,
@@ -13,6 +13,7 @@ import type {
   MermasReportFilterDto,
   VentasReportFilterDto,
 } from './dto/reports.dto.js';
+import type { TenantContext } from '../../core/types/auth.types.js';
 
 @Injectable()
 export class ReportsService {
@@ -194,6 +195,13 @@ export class ReportsService {
     };
   }
 
+  private extractErrorMessage(error: any): string {
+    const raw = error?.message || String(error);
+    const match = raw.match(/MESSAGE_TEXT\s*=\s*'([^']+)'/i)
+      || raw.match(/1644[^\n:]*:\s*([^\n\r]+)/i);
+    return match ? match[1].trim() : (error?.message || 'Error en la base de datos');
+  }
+
   // ==================== KÁRDEX CRONOLÓGICO VALORIZADO ====================
 
   async getChronologicalKardex(
@@ -210,146 +218,171 @@ export class ReportsService {
       throw new NotFoundException('Producto no encontrado en este negocio');
     }
 
-    const startDate = filter?.fechaInicio ? new Date(filter.fechaInicio) : undefined;
-    const endDate = filter?.fechaFin ? new Date(`${filter.fechaFin}T23:59:59.999Z`) : undefined;
+    try {
+      const rawRows: any[] = await this.prisma.$queryRawUnsafe(
+        `CALL sp_consultar_kardex_valorizado(?, ?, ?, ?, ?)`,
+        negocioId,
+        productoId,
+        filter?.almacenId || null,
+        filter?.fechaInicio ? new Date(filter.fechaInicio) : null,
+        filter?.fechaFin ? new Date(filter.fechaFin) : null,
+      );
 
-    const movements = await this.prisma.movimiento.findMany({
-      where: {
-        negocio_id: negocioId,
-        estado: movimiento_estado.COMPLETADO,
-        detalle_movimiento: {
-          some: { producto_id: productoId },
-        },
-        ...(filter?.almacenId
-          ? {
-              OR: [
-                { almacen_origen_id: filter.almacenId },
-                { almacen_destino_id: filter.almacenId },
-              ],
-            }
-          : {}),
-        ...(startDate || endDate
-          ? {
-              fecha_aplicacion: {
-                ...(startDate ? { gte: startDate } : {}),
-                ...(endDate ? { lte: endDate } : {}),
-              },
-            }
-          : {}),
-      },
-      include: {
-        sucursal: { select: { id: true, nombre: true } },
-        almacen_movimiento_almacen_origen_idToalmacen: { select: { id: true, nombre: true } },
-        almacen_movimiento_almacen_destino_idToalmacen: { select: { id: true, nombre: true } },
-        proveedor: { select: { id: true, razon_social: true } },
-        detalle_movimiento: {
-          where: { producto_id: productoId },
-          include: {
-            producto_lote: { select: { id: true, codigo_lote: true } },
-          },
-        },
-      },
-      orderBy: [{ fecha_aplicacion: 'asc' }, { fecha_registro: 'asc' }],
-    });
+      let totalEntradasCantidad = 0;
+      let totalEntradasValor = 0;
+      let totalSalidasCantidad = 0;
+      let totalSalidasValor = 0;
+      let saldoInicialCantidad = 0;
+      let saldoInicialValor = 0;
+      let saldoFinalCantidad = 0;
+      let saldoFinalValor = 0;
+      let costoPromedioFinal = Number(producto.costo_promedio ?? 0);
 
-    let runningStock = 0;
-    let runningAverageCost = Number(producto.costo_promedio ?? 0);
-    const lineasKardex = [];
+      const lineasKardex = (rawRows || []).map((row: any) => {
+        const filaNro = Number(row.f0 ?? row.fila_nro ?? 0);
+        const movimientoId = row.f1 ?? row.movimiento_id ?? null;
+        const fecha = row.f2 ?? row.fecha;
+        const tipo = row.f3 ?? row.tipo;
+        const motivo = row.f4 ?? row.concepto;
+        const codigoTransferencia = row.f5 ?? row.codigo_transferencia ?? null;
+        const sucursal = row.f6 ?? row.sucursal ?? null;
+        const almacenOrigen = row.f7 ?? row.almacen_origen ?? null;
+        const almacenDestino = row.f8 ?? row.almacen_destino ?? null;
+        const proveedor = row.f9 ?? row.proveedor ?? null;
+        const lote = row.f10 ?? row.lote ?? null;
+        const loteVencimiento = row.f11 ?? row.lote_vencimiento ?? null;
+        const entCant = Number(row.f12 ?? row.entrada_cantidad ?? 0);
+        const entCosto = Number(row.f13 ?? row.entrada_costo_unitario ?? 0);
+        const entTotal = Number(row.f14 ?? row.entrada_total ?? 0);
+        const salCant = Number(row.f15 ?? row.salida_cantidad ?? 0);
+        const salCosto = Number(row.f16 ?? row.salida_costo_unitario ?? 0);
+        const salTotal = Number(row.f17 ?? row.salida_total ?? 0);
+        const sldCant = Number(row.f18 ?? row.saldo_cantidad ?? 0);
+        const sldCosto = Number(row.f19 ?? row.saldo_costo_promedio ?? 0);
+        const sldTotal = Number(row.f20 ?? row.saldo_total ?? 0);
+        const esSaldoInicial = Boolean(row.f21 ?? row.es_saldo_inicial ?? (filaNro === 0));
 
-    for (const mov of movements) {
-      for (const line of mov.detalle_movimiento) {
-        const isEntry = mov.almacen_destino_id !== null && mov.almacen_origen_id === null;
-        const isExit = mov.almacen_origen_id !== null && mov.almacen_destino_id === null;
-        const isTransfer = mov.almacen_origen_id !== null && mov.almacen_destino_id !== null;
-
-        let entradaCantidad = 0;
-        let entradaCostoUnitario = 0;
-        let salidaCantidad = 0;
-        let salidaCostoUnitario = 0;
-
-        if (filter?.almacenId) {
-          if (mov.almacen_destino_id === filter.almacenId) {
-            entradaCantidad = line.cantidad;
-            entradaCostoUnitario = Number(line.costo_unitario);
-          } else if (mov.almacen_origen_id === filter.almacenId) {
-            salidaCantidad = line.cantidad;
-            salidaCostoUnitario = runningAverageCost;
-          }
+        if (esSaldoInicial) {
+          saldoInicialCantidad = sldCant;
+          saldoInicialValor = sldTotal;
         } else {
-          if (isEntry) {
-            entradaCantidad = line.cantidad;
-            entradaCostoUnitario = Number(line.costo_unitario);
-          } else if (isExit) {
-            salidaCantidad = line.cantidad;
-            salidaCostoUnitario = runningAverageCost;
-          } else if (isTransfer) {
-            // Traslado interno global: neutro en cantidad total del negocio
-            entradaCantidad = line.cantidad;
-            entradaCostoUnitario = runningAverageCost;
-            salidaCantidad = line.cantidad;
-            salidaCostoUnitario = runningAverageCost;
-          }
+          totalEntradasCantidad += entCant;
+          totalEntradasValor += entTotal;
+          totalSalidasCantidad += salCant;
+          totalSalidasValor += salTotal;
         }
 
-        const prevStock = runningStock;
-        if (entradaCantidad > 0 && !isTransfer) {
-          const totalNewUnits = prevStock + entradaCantidad;
-          if (totalNewUnits > 0) {
-            runningAverageCost =
-              (prevStock * runningAverageCost + entradaCantidad * entradaCostoUnitario) /
-              totalNewUnits;
-          }
-          runningStock += entradaCantidad;
-        }
+        saldoFinalCantidad = sldCant;
+        saldoFinalValor = sldTotal;
+        costoPromedioFinal = sldCosto;
 
-        if (salidaCantidad > 0 && !isTransfer) {
-          runningStock = Math.max(0, runningStock - salidaCantidad);
-        }
-
-        const saldoValorizado = runningStock * runningAverageCost;
-
-        lineasKardex.push({
-          movimientoId: mov.id,
-          fecha: mov.fecha_aplicacion ?? mov.fecha_registro,
-          tipo: mov.tipo,
-          motivo: mov.motivo,
-          codigoTransferencia: mov.codigo_transferencia,
-          sucursal: mov.sucursal.nombre,
-          almacenOrigen: mov.almacen_movimiento_almacen_origen_idToalmacen?.nombre ?? null,
-          almacenDestino: mov.almacen_movimiento_almacen_destino_idToalmacen?.nombre ?? null,
-          proveedor: mov.proveedor?.razon_social ?? null,
-          lote: line.producto_lote?.codigo_lote ?? null,
+        return {
+          filaNro,
+          movimientoId,
+          fecha,
+          tipo,
+          motivo,
+          codigoTransferencia,
+          sucursal,
+          almacenOrigen,
+          almacenDestino,
+          proveedor,
+          lote,
+          loteVencimiento,
           entrada: {
-            cantidad: entradaCantidad,
-            costoUnitario: Number(entradaCostoUnitario.toFixed(4)),
-            total: Number((entradaCantidad * entradaCostoUnitario).toFixed(2)),
+            cantidad: entCant,
+            costoUnitario: Number(entCosto.toFixed(4)),
+            total: Number(entTotal.toFixed(2)),
           },
           salida: {
-            cantidad: salidaCantidad,
-            costoUnitario: Number(salidaCostoUnitario.toFixed(4)),
-            total: Number((salidaCantidad * salidaCostoUnitario).toFixed(2)),
+            cantidad: salCant,
+            costoUnitario: Number(salCosto.toFixed(4)),
+            total: Number(salTotal.toFixed(2)),
           },
           saldo: {
-            cantidad: runningStock,
-            costoPromedio: Number(runningAverageCost.toFixed(4)),
-            valorTotal: Number(saldoValorizado.toFixed(2)),
+            cantidad: sldCant,
+            costoPromedio: Number(sldCosto.toFixed(4)),
+            valorTotal: Number(sldTotal.toFixed(2)),
           },
-        });
-      }
-    }
+          esSaldoInicial,
+        };
+      });
 
-    return {
-      producto: {
-        id: producto.id,
-        nombre: producto.nombre,
-        sku: producto.sku,
-        costoPromedioActual: Number(producto.costo_promedio ?? 0),
-        precioVentaBase: Number(producto.precio_venta_base),
-      },
-      filtroAplicado: filter ?? {},
-      totalMovimientos: lineasKardex.length,
-      lineasKardex,
-    };
+      let lineasFiltradas = lineasKardex;
+
+      // Filtrado opcional en memoria sobre los resultados del kárdex
+      if (filter?.lote?.trim()) {
+        const loteFilter = filter.lote.trim().toLowerCase();
+        lineasFiltradas = lineasFiltradas.filter(
+          (l) => l.esSaldoInicial || (l.lote && l.lote.toLowerCase().includes(loteFilter)),
+        );
+      }
+
+      if (filter?.search?.trim()) {
+        const s = filter.search.trim().toLowerCase();
+        lineasFiltradas = lineasFiltradas.filter(
+          (l) =>
+            l.esSaldoInicial ||
+            (l.motivo && l.motivo.toLowerCase().includes(s)) ||
+            (l.tipo && l.tipo.toLowerCase().includes(s)) ||
+            (l.codigoTransferencia && l.codigoTransferencia.toLowerCase().includes(s)) ||
+            (l.lote && l.lote.toLowerCase().includes(s)) ||
+            (l.almacenOrigen && l.almacenOrigen.toLowerCase().includes(s)) ||
+            (l.almacenDestino && l.almacenDestino.toLowerCase().includes(s)) ||
+            (l.proveedor && l.proveedor.toLowerCase().includes(s)),
+        );
+      }
+
+      const totalRegistros = lineasFiltradas.length;
+      const page = Math.max(1, Number(filter?.page) || 1);
+      const limit = Math.max(1, Math.min(500, Number(filter?.limit) || 10));
+      const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+      const offset = (page - 1) * limit;
+
+      const lineasPaginadas = lineasFiltradas.slice(offset, offset + limit);
+
+      return {
+        producto: {
+          id: producto.id,
+          nombre: producto.nombre,
+          sku: producto.sku,
+          costoPromedioActual: Number(producto.costo_promedio ?? 0),
+          precioVentaBase: Number(producto.precio_venta_base),
+        },
+        filtroAplicado: filter ?? {},
+        resumen: {
+          saldoInicial: {
+            cantidad: saldoInicialCantidad,
+            valorTotal: Number(saldoInicialValor.toFixed(2)),
+          },
+          totalEntradas: {
+            cantidad: totalEntradasCantidad,
+            valorTotal: Number(totalEntradasValor.toFixed(2)),
+          },
+          totalSalidas: {
+            cantidad: totalSalidasCantidad,
+            valorTotal: Number(totalSalidasValor.toFixed(2)),
+          },
+          saldoFinal: {
+            cantidad: saldoFinalCantidad,
+            costoPromedio: Number(costoPromedioFinal.toFixed(4)),
+            valorTotal: Number(saldoFinalValor.toFixed(2)),
+          },
+        },
+        totalMovimientos: lineasKardex.filter((l) => !l.esSaldoInicial).length,
+        lineasKardex: lineasPaginadas,
+        todasLasLineas: lineasKardex, // Para exportación CSV completa sin truncamiento
+        paginacion: {
+          totalRegistros,
+          totalPaginas,
+          paginaActual: page,
+          limite: limit,
+          tieneMas: page < totalPaginas,
+        },
+      };
+    } catch (error: any) {
+      throw new BadRequestException(this.extractErrorMessage(error));
+    }
   }
 
   // ==================== REPORTE DE VENTAS ====================
@@ -512,6 +545,73 @@ export class ReportsService {
       },
       detalle,
     };
+  }
+
+  // ==================== CIERRE FORMAL DE INVENTARIO ====================
+
+  async ejecutarCierreInventario(
+    tenant: TenantContext,
+    body?: {
+      almacenId?: string;
+      fechaCierre?: string;
+      tipoPeriodo?: string;
+      observaciones?: string;
+      sobrescribir?: boolean;
+    },
+  ) {
+    const fechaCierre = body?.fechaCierre ? body.fechaCierre : null;
+    const tipoPeriodo = body?.tipoPeriodo || 'DIARIO';
+    const observaciones = body?.observaciones || 'Cierre diario ejecutado desde panel';
+    const sobrescribir = body?.sobrescribir ?? true; // Por defecto permitir actualizar en invocación manual
+
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `SET @alms = 0; SET @uds = 0; SET @valor = 0.0;`,
+      );
+
+      await this.prisma.$queryRawUnsafe(
+        `CALL sp_ejecutar_cierre_inventario(?, ?, ?, ?, ?, ?, ?, @alms, @uds, @valor);`,
+        tenant.negocioId,
+        tenant.usuarioId,
+        body?.almacenId || null,
+        fechaCierre,
+        tipoPeriodo,
+        observaciones,
+        sobrescribir ? 1 : 0,
+      );
+
+      // Consultar los almacenes cerrados para retornar resultados
+      const cierresCreados = await this.prisma.cierre_inventario_periodo.findMany({
+        where: {
+          negocio_id: tenant.negocioId,
+          ...(fechaCierre ? { fecha_cierre: new Date(fechaCierre) } : {}),
+          tipo_periodo: tipoPeriodo as any,
+          ...(body?.almacenId ? { almacen_id: body.almacenId } : {}),
+        },
+        include: {
+          almacen: { select: { id: true, nombre: true } },
+          sucursal: { select: { id: true, nombre: true } },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      return {
+        mensaje: 'Cierre de inventario ejecutado exitosamente',
+        almacenesProcesados: cierresCreados.length,
+        resultados: cierresCreados.map((c) => ({
+          cierreId: c.id,
+          almacenId: c.almacen_id,
+          almacenNombre: c.almacen.nombre,
+          sucursalNombre: c.sucursal.nombre,
+          fechaCierre: c.fecha_cierre,
+          tipoPeriodo: c.tipo_periodo,
+          totalUnidades: c.total_unidades_cerradas,
+          valorTotal: Number(c.valor_total_inventario),
+        })),
+      };
+    } catch (error: any) {
+      throw new BadRequestException(this.extractErrorMessage(error));
+    }
   }
 }
 

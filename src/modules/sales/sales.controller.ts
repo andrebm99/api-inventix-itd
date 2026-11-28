@@ -42,6 +42,43 @@ export class SalesController {
   }
 
   @TenantAuth('venta:read')
+  @Get('ventas/resumen-caja')
+  @ApiOperation({ summary: 'Obtener arqueo y resumen de caja con listado de ventas por turno' })
+  @ApiQuery({ name: 'sucursalId', required: false, type: String })
+  @ApiQuery({ name: 'almacenId', required: false, type: String })
+  @ApiQuery({ name: 'usuarioId', required: false, type: String })
+  @ApiQuery({ name: 'metodoPagoId', required: false, type: String })
+  @ApiQuery({ name: 'estado', required: false, type: String })
+  @ApiQuery({ name: 'fechaDesde', required: false, type: String })
+  @ApiQuery({ name: 'fechaHasta', required: false, type: String })
+  @ApiQuery({ name: 'limite', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
+  getCajaTurno(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('sucursalId') sucursalId?: string,
+    @Query('almacenId') almacenId?: string,
+    @Query('usuarioId') usuarioId?: string,
+    @Query('metodoPagoId') metodoPagoId?: string,
+    @Query('estado') estado?: string,
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('limite') limite?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.salesService.getCajaTurno(tenant.negocioId, {
+      sucursalId: sucursalId ? sucursalId.trim() : undefined,
+      almacenId: almacenId ? almacenId.trim() : undefined,
+      usuarioId: usuarioId ? usuarioId.trim() : undefined,
+      metodoPagoId: metodoPagoId ? metodoPagoId.trim() : undefined,
+      estado: estado ? estado.trim() : undefined,
+      fechaDesde,
+      fechaHasta,
+      limite: limite ? Number(limite) : undefined,
+      offset: offset !== undefined ? Number(offset) : undefined,
+    });
+  }
+
+  @TenantAuth('venta:read')
   @Get('ventas/:id')
   @ApiOperation({ summary: 'Obtener detalle de una venta con pagos y movimiento de kárdex' })
   getSale(@CurrentTenant() tenant: TenantContext, @Param('id', ParseUUIDPipe) id: string) {
