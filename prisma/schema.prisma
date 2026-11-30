@@ -203,6 +203,7 @@ model negocio {
   clasificacion_abc           clasificacion_abc[]
   configuracion_negocio       configuracion_negocio?
   movimiento                  movimiento[]
+  orden_compra                orden_compra[]
   producto                    producto[]
   proveedor                   proveedor[]
   recomendacion_reposicion_ia recomendacion_reposicion_ia[]
@@ -268,6 +269,7 @@ model producto {
   cierre_inventario_detalle   cierre_inventario_detalle[]
   clasificacion_abc           clasificacion_abc[]
   detalle_movimiento          detalle_movimiento[]
+  detalle_orden_compra        detalle_orden_compra[]
   detalle_venta               detalle_venta[]
   politica_reposicion         politica_reposicion[]
   negocio                     negocio                       @relation(fields: [negocio_id], references: [id], onUpdate: NoAction, map: "producto_ibfk_1")
@@ -346,6 +348,7 @@ model proveedor {
   lead_time_promedio_dias     Int?                          @default(3)
   activo                      Boolean?                      @default(true)
   deleted_at                  DateTime?                     @db.Timestamp(0)
+  detalle_orden_compra        detalle_orden_compra[]
   movimiento                  movimiento[]
   producto_proveedor          producto_proveedor[]
   negocio                     negocio                       @relation(fields: [negocio_id], references: [id], onUpdate: NoAction, map: "proveedor_ibfk_1")
@@ -368,6 +371,7 @@ model recomendacion_reposicion_ia {
   estado                           recomendacion_reposicion_ia_estado? @default(PENDIENTE)
   fecha_generacion                 DateTime?                           @default(now()) @db.Timestamp(0)
   fecha_respuesta                  DateTime?                           @db.Timestamp(0)
+  detalle_orden_compra             detalle_orden_compra[]
   negocio                          negocio                             @relation(fields: [negocio_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "recomendacion_reposicion_ia_ibfk_1")
   sucursal                         sucursal                            @relation(fields: [sucursal_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "recomendacion_reposicion_ia_ibfk_2")
   producto                         producto                            @relation(fields: [producto_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "recomendacion_reposicion_ia_ibfk_3")
@@ -433,6 +437,7 @@ model sucursal {
   almacen                     almacen[]
   cierre_inventario_periodo   cierre_inventario_periodo[]
   movimiento                  movimiento[]
+  orden_compra                orden_compra[]
   recomendacion_reposicion_ia recomendacion_reposicion_ia[]
   negocio                     negocio                       @relation(fields: [negocio_id], references: [id], onUpdate: NoAction, map: "sucursal_ibfk_1")
   venta                       venta[]
@@ -462,6 +467,7 @@ model usuario {
   deleted_at                                                       DateTime?                   @db.Timestamp(0)
   cierre_inventario_periodo                                        cierre_inventario_periodo[]
   movimiento                                                       movimiento[]
+  orden_compra                                                     orden_compra[]
   usuario_negocio_usuario_negocio_usuario_idTousuario              usuario_negocio[]           @relation("usuario_negocio_usuario_idTousuario")
   usuario_negocio_usuario_negocio_invitado_por_usuario_idTousuario usuario_negocio[]           @relation("usuario_negocio_invitado_por_usuario_idTousuario")
   venta                                                            venta[]
@@ -514,6 +520,50 @@ model venta {
   @@index([usuario_id], map: "usuario_id")
 }
 
+model detalle_orden_compra {
+  id                          String                       @id @default(dbgenerated("(uuid())")) @db.Char(36)
+  orden_compra_id             String                       @db.Char(36)
+  producto_id                 String                       @db.Char(36)
+  proveedor_sugerido_id       String?                      @db.Char(36)
+  cantidad_sugerida           Int
+  costo_unitario_estimado     Decimal                      @default(0.0000) @db.Decimal(12, 4)
+  subtotal_estimado           Decimal?                     @db.Decimal(14, 4)
+  origen                      detalle_orden_compra_origen  @default(MANUAL)
+  recomendacion_ia_id         String?                      @db.Char(36)
+  notas                       String?                      @db.VarChar(255)
+  created_at                  DateTime                     @default(now()) @db.Timestamp(0)
+  orden_compra                orden_compra                 @relation(fields: [orden_compra_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_doc_orden")
+  producto                    producto                     @relation(fields: [producto_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_doc_producto")
+  proveedor                   proveedor?                   @relation(fields: [proveedor_sugerido_id], references: [id], onUpdate: NoAction, map: "fk_doc_proveedor")
+  recomendacion_reposicion_ia recomendacion_reposicion_ia? @relation(fields: [recomendacion_ia_id], references: [id], onUpdate: NoAction, map: "fk_doc_recom_ia")
+
+  @@index([producto_id], map: "fk_doc_producto")
+  @@index([proveedor_sugerido_id], map: "fk_doc_proveedor")
+  @@index([recomendacion_ia_id], map: "fk_doc_recom_ia")
+  @@index([orden_compra_id, proveedor_sugerido_id], map: "idx_doc_orden_prov")
+}
+
+model orden_compra {
+  id                   String                 @id @default(dbgenerated("(uuid())")) @db.Char(36)
+  negocio_id           String                 @db.Char(36)
+  sucursal_id          String                 @db.Char(36)
+  codigo_orden         String                 @db.VarChar(50)
+  fecha_planificacion  DateTime               @db.Date
+  estado               orden_compra_estado    @default(PENDIENTE)
+  usuario_creador_id   String                 @db.Char(36)
+  observaciones        String?                @db.VarChar(500)
+  created_at           DateTime               @default(now()) @db.Timestamp(0)
+  updated_at           DateTime               @default(now()) @db.Timestamp(0)
+  detalle_orden_compra detalle_orden_compra[]
+  negocio              negocio                @relation(fields: [negocio_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_oc_negocio")
+  sucursal             sucursal               @relation(fields: [sucursal_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_oc_sucursal")
+  usuario              usuario                @relation(fields: [usuario_creador_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_oc_usuario")
+
+  @@index([sucursal_id], map: "fk_oc_sucursal")
+  @@index([usuario_creador_id], map: "fk_oc_usuario")
+  @@index([negocio_id, estado], map: "idx_oc_negocio_estado")
+}
+
 enum almacen_tipo {
   PRINCIPAL
   EXPOSICION
@@ -564,4 +614,16 @@ enum recomendacion_reposicion_ia_estado {
 enum venta_estado {
   EMITIDA
   ANULADA
+}
+
+enum orden_compra_estado {
+  PENDIENTE
+  APROBADA
+  PROCESADA
+  CANCELADA
+}
+
+enum detalle_orden_compra_origen {
+  IA
+  MANUAL
 }

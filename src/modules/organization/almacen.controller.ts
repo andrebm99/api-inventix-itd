@@ -43,6 +43,32 @@ export class AlmacenController {
     return this.almacenService.findOne(tenant.negocioId, id);
   }
 
+  @TenantAuth('almacen:read')
+  @Get(':id/existencias')
+  @ApiOperation({ summary: 'Listar existencias, lotes y stock paginado de un almacén específico' })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'estado', required: false, type: String })
+  @ApiQuery({ name: 'ordenarPor', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  getExistencias(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('search') search?: string,
+    @Query('estado') estado?: string,
+    @Query('ordenarPor') ordenarPor?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.almacenService.getExistenciasPaginadas(tenant.negocioId, id, {
+      search,
+      estado,
+      ordenarPor,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 10,
+    });
+  }
+
   @TenantAuth('almacen:write')
   @Post()
   @ApiOperation({ summary: 'Crear nuevo almacén dentro de una sucursal' })
