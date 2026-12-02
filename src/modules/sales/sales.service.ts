@@ -218,6 +218,64 @@ export class SalesService {
     return match && match[1] ? match[1].trim() : fallback;
   }
 
+  /**
+   * Resuelve el lote real desde el stock del almacén antes de invocar los
+   * procedimientos de venta. Esto también cubre productos antiguos que tienen
+   * existencias por lote aunque su bandera `maneja_lotes` esté desactivada.
+   */
+  private async resolveSaleDetails(dto: CreateVentaDto) {
+    const saleableLotStates = new Set<producto_lote_estado>([
+      producto_lote_estado.DISPONIBLE,
+      producto_lote_estado.POR_VENCER,
+    ]);
+
+    return Promise.all(
+      dto.detalles.map(async (detail) => {
+        if (detail.loteId) {
+          return detail;
+        }
+
+        const stocks = await this.prisma.stock_almacen.findMany({
+          where: {
+            almacen_id: dto.almacenDespachoId,
+            producto_id: detail.productoId,
+            cantidad_actual: { gt: 0 },
+          },
+          include: {
+            producto_lote: {
+              select: { estado: true, fecha_vencimiento: true },
+            },
+          },
+        });
+
+        const selectedStock = stocks
+          .filter(
+            (stock) =>
+              stock.cantidad_actual - stock.cantidad_reservada >= detail.cantidad &&
+              (!stock.producto_lote ||
+                (stock.producto_lote.estado !== null &&
+                  saleableLotStates.has(stock.producto_lote.estado))),
+          )
+          .sort((left, right) => {
+            // FEFO: primero los registros con lote y luego el vencimiento más próximo.
+            if (left.lote_id && !right.lote_id) return -1;
+            if (!left.lote_id && right.lote_id) return 1;
+
+            const leftExpiry =
+              left.producto_lote?.fecha_vencimiento.getTime() ?? Number.MAX_SAFE_INTEGER;
+            const rightExpiry =
+              right.producto_lote?.fecha_vencimiento.getTime() ?? Number.MAX_SAFE_INTEGER;
+            return leftExpiry - rightExpiry;
+          })[0];
+
+        return {
+          ...detail,
+          loteId: selectedStock?.lote_id ?? undefined,
+        };
+      }),
+    );
+  }
+
   async createSale(tenant: TenantContext, dto: CreateVentaDto) {
     const almacen = await this.prisma.almacen.findFirst({
       where: {
@@ -238,8 +296,9 @@ export class SalesService {
       );
     }
 
+    const resolvedDetails = await this.resolveSaleDetails(dto);
     const detallesJson = JSON.stringify(
-      dto.detalles.map((d) => ({
+      resolvedDetails.map((d) => ({
         productoId: d.productoId,
         loteId: d.loteId ?? null,
         cantidad: d.cantidad,
