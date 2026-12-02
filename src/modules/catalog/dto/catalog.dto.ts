@@ -278,3 +278,130 @@ export class UpsertUbicacionDto {
   zonaRotulo?: string;
 }
 
+export class ListProductosQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  categoriaId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  almacenId?: string;
+
+  @ApiPropertyOptional({ enum: ['TODOS', 'DISPONIBLE', 'BAJO_STOCK', 'AGOTADO'] })
+  @IsOptional()
+  @IsString()
+  estadoStock?: string;
+
+  @ApiPropertyOptional({ enum: ['TODOS', 'A', 'B', 'C'] })
+  @IsOptional()
+  @IsString()
+  claseAbc?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  activo?: boolean;
+
+  @ApiPropertyOptional({
+    enum: [
+      'NOMBRE_ASC',
+      'NOMBRE_DESC',
+      'STOCK_ASC',
+      'STOCK_DESC',
+      'PRECIO_ASC',
+      'PRECIO_DESC',
+      'MARGEN_DESC',
+      'RECIENTES',
+    ],
+  })
+  @IsOptional()
+  @IsString()
+  ordenarPor?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 10 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  paginate?: boolean;
+}
+
+export class ListLotesQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  almacenId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  productoId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Estado a filtrar: TODOS, DISPONIBLE, POR_VENCER, VENCIDO, CUARENTENA, AGOTADO',
+    enum: ['TODOS', 'DISPONIBLE', 'POR_VENCER', 'VENCIDO', 'CUARENTENA', 'AGOTADO'],
+    default: 'TODOS',
+  })
+  @IsOptional()
+  @IsString()
+  estado?: string;
+
+  @ApiPropertyOptional({
+    description: 'Término de búsqueda: código de lote, nombre de producto, SKU o código de barras',
+  })
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({
+    enum: [
+      'FEFO_ASC',
+      'FEFO_DESC',
+      'LOTE_ASC',
+      'LOTE_DESC',
+      'PRODUCTO_ASC',
+      'CANTIDAD_ASC',
+      'CANTIDAD_DESC',
+    ],
+    default: 'FEFO_ASC',
+  })
+  @IsOptional()
+  @IsString()
+  ordenarPor?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 10 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  paginate?: boolean;
+}
+
+

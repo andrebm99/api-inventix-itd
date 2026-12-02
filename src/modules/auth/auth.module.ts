@@ -12,9 +12,18 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') ?? 'dev-secret-change-in-production',
+        secret: configService.getOrThrow<string>('JWT_SECRET'),
         signOptions: {
-          expiresIn: (configService.get<string>('JWT_EXPIRES_IN') ?? '1d') as `${number}${'d' | 'h' | 'm' | 's'}`,
+          algorithm: 'HS256',
+          issuer: configService.getOrThrow<string>('JWT_ISSUER'),
+          audience: configService.getOrThrow<string>('JWT_AUDIENCE'),
+          expiresIn: (configService.get<string>('JWT_EXPIRES_IN') ??
+            '1d') as `${number}${'d' | 'h' | 'm' | 's'}`,
+        },
+        verifyOptions: {
+          algorithms: ['HS256'],
+          issuer: configService.getOrThrow<string>('JWT_ISSUER'),
+          audience: configService.getOrThrow<string>('JWT_AUDIENCE'),
         },
       }),
     }),
@@ -24,4 +33,3 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
   exports: [JwtModule, PassportModule],
 })
 export class AuthModule {}
-

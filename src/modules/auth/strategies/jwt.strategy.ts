@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../../core/database/prisma.service.js';
-import type { AuthenticatedUser, JwtPayload } from '../../../core/types/auth.types.js';
+import type {
+  AuthenticatedUser,
+  JwtPayload,
+} from '../../../core/types/auth.types.js';
 
 /* Autentica solicitudes mediante un JWT Bearer y verifica que el usuario siga activo. */
 @Injectable()
@@ -15,7 +18,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>('JWT_SECRET') ?? 'dev-secret-change-in-production',
+      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
+      algorithms: ['HS256'],
+      issuer: configService.getOrThrow<string>('JWT_ISSUER'),
+      audience: configService.getOrThrow<string>('JWT_AUDIENCE'),
     });
   }
 
@@ -41,4 +47,3 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return usuario;
   }
 }
-

@@ -8,4 +8,3 @@ import { ReportsService } from './reports.service.js';
   exports: [ReportsService],
 })
 export class ReportsModule {}
-

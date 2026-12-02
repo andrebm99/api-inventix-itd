@@ -14,6 +14,8 @@ import type {
   CreateLoteDto,
   CreateProductoDto,
   CreateUnidadMedidaDto,
+  ListLotesQueryDto,
+  ListProductosQueryDto,
   UpdateCategoriaDto,
   UpdateLoteEstadoDto,
   UpdateProductoDto,
@@ -168,41 +170,97 @@ export class CatalogService {
 
   async listProducts(
     negocioId: string,
-    filters?: { search?: string; categoriaId?: string; activo?: boolean },
+    filters?: ListProductosQueryDto,
   ) {
-    const search = filters?.search?.trim();
+    const page = Math.max(1, Number(filters?.page || 1));
+    const limit = Math.min(500, Math.max(1, Number(filters?.limit || 10)));
+    const offset = (page - 1) * limit;
 
-    const products = await this.prisma.producto.findMany({
-      where: {
-        negocio_id: negocioId,
-        deleted_at: null,
-        ...(filters?.categoriaId ? { categoria_id: filters.categoriaId } : {}),
-        ...(filters?.activo !== undefined ? { activo: filters.activo } : {}),
-        ...(search
-          ? {
-              OR: [
-                { nombre: { contains: search } },
-                { sku: { contains: search } },
-                { codigo_barras: { contains: search } },
-              ],
-            }
-          : {}),
-      },
-      include: {
-        categoria: { select: { id: true, nombre: true } },
-        unidad_medida: { select: { id: true, nombre: true, simbolo: true } },
-        politica_reposicion: {
-          select: { stock_seguridad: true, punto_reorden: true, stock_maximo: true },
-          take: 1,
-        },
-        stock_almacen: {
-          select: { cantidad_actual: true, almacen_id: true },
-        },
-      },
-      orderBy: { nombre: 'asc' },
+    const rows: any[] = await this.prisma.$queryRawUnsafe(
+      `CALL sp_listar_productos(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      negocioId,
+      filters?.almacenId || null,
+      filters?.categoriaId || null,
+      filters?.search?.trim() || null,
+      filters?.estadoStock || 'TODOS',
+      filters?.claseAbc || 'TODOS',
+      filters?.activo !== undefined ? (filters.activo ? 1 : 0) : null,
+      filters?.ordenarPor || 'NOMBRE_ASC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f23 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const data = rows.map((r) => {
+      const id = r.f1 ?? r.id;
+      const sku = r.f2 ?? r.sku;
+      const codigoBarras = r.f3 ?? r.codigo_barras;
+      const nombre = r.f4 ?? r.nombre;
+      const descripcion = r.f5 ?? r.descripcion;
+      const categoriaId = r.f6 ?? r.categoria_id;
+      const categoriaNombre = r.f7 ?? r.categoria_nombre;
+      const unidadMedidaId = r.f8 ?? r.unidad_medida_id;
+      const unidadMedidaNombre = r.f9 ?? r.unidad_medida_nombre;
+      const unidadMedidaSimbolo = r.f10 ?? r.unidad_medida_simbolo;
+      const manejaLotes = Boolean(r.f11 ?? r.maneja_lotes);
+      const activo = Boolean(r.f12 ?? r.activo);
+      const costoPromedio = Number(r.f13 ?? r.costo_promedio ?? 0);
+      const precioVentaBase = Number(r.f14 ?? r.precio_venta_base ?? 0);
+      const margenGananciaPorcentaje = Number(r.f15 ?? r.margen_ganancia_porcentaje ?? 0);
+      const stockTotal = Number(r.f16 ?? r.stock_total ?? 0);
+      const stockDisponible = Number(r.f17 ?? r.stock_disponible ?? 0);
+      const stockSeguridad = Number(r.f18 ?? r.stock_seguridad ?? 0);
+      const puntoReorden = Number(r.f19 ?? r.punto_reorden ?? 0);
+      const stockMaximo = Number(r.f20 ?? r.stock_maximo ?? 0);
+      const claseAbc = r.f21 ?? r.clase_abc ?? 'C';
+      const estadoStock = r.f22 ?? r.estado_stock ?? 'DISPONIBLE';
+
+      return {
+        filaNro: Number(r.f0 ?? r.fila_nro ?? 1),
+        id,
+        sku,
+        codigoBarras,
+        nombre,
+        descripcion,
+        categoriaId,
+        categoria: categoriaId ? { id: categoriaId, nombre: categoriaNombre } : null,
+        unidadMedidaId,
+        unidadMedida: unidadMedidaId
+          ? { id: unidadMedidaId, nombre: unidadMedidaNombre, simbolo: unidadMedidaSimbolo }
+          : null,
+        manejaLotes,
+        activo,
+        costoPromedio,
+        precioVenta: precioVentaBase,
+        precioVentaBase,
+        margenGananciaPorcentaje,
+        stockTotal,
+        stockDisponible,
+        stockMinimo: stockSeguridad,
+        stockSeguridad,
+        puntoReorden,
+        stockMaximo,
+        claseAbc,
+        estadoStock,
+      };
     });
 
-    return products.map((p) => this.formatProductResponse(p));
+    if (filters?.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
   }
 
   async getProduct(negocioId: string, id: string) {
@@ -453,20 +511,112 @@ export class CatalogService {
 
   // ==================== LOTES ====================
 
-  async listLots(negocioId: string, productoId?: string) {
-    return this.prisma.producto_lote.findMany({
-      where: {
+  async listLots(negocioId: string, filters?: ListLotesQueryDto) {
+    const page = Math.max(1, Number(filters?.page) || 1);
+    const limit = Math.max(1, Math.min(100, Number(filters?.limit) || 10));
+    const offset = (page - 1) * limit;
+
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      'CALL sp_listar_lotes(?, ?, ?, ?, ?, ?, ?, ?)',
+      negocioId,
+      filters?.almacenId || null,
+      filters?.productoId || null,
+      filters?.estado || 'TODOS',
+      filters?.search?.trim() || null,
+      filters?.ordenarPor || 'FEFO_ASC',
+      limit,
+      offset,
+    );
+
+    const totalRegistros = rows.length > 0 ? Number(rows[0].f21 ?? rows[0].total_registros ?? 0) : 0;
+    const totalPaginas = Math.ceil(totalRegistros / limit) || 1;
+
+    const data = rows.map((r) => {
+      let almacenesDetalle = [];
+      const rawAlmacenes = r.f20 ?? r.almacenes_detalle_json;
+      if (rawAlmacenes) {
+        try {
+          almacenesDetalle = typeof rawAlmacenes === 'string' ? JSON.parse(rawAlmacenes) : rawAlmacenes;
+        } catch {
+          almacenesDetalle = [];
+        }
+      }
+
+      const id = r.f1 ?? r.id;
+      const productoId = r.f2 ?? r.producto_id;
+      const productoNombre = r.f3 ?? r.producto_nombre;
+      const productoSku = r.f4 ?? r.producto_sku;
+      const productoCodigoBarras = r.f5 ?? r.producto_codigo_barras;
+      const categoriaNombre = r.f6 ?? r.categoria_nombre;
+      const unidadMedidaSimbolo = r.f7 ?? r.unidad_medida_simbolo;
+      const codigoLote = r.f8 ?? r.codigo_lote;
+      const fechaFabricacion = r.f9 ?? r.fecha_fabricacion;
+      const fechaVencimiento = r.f10 ?? r.fecha_vencimiento;
+      const diasRestantes =
+        r.f11 !== undefined && r.f11 !== null
+          ? Number(r.f11)
+          : r.dias_restantes !== undefined && r.dias_restantes !== null
+            ? Number(r.dias_restantes)
+            : null;
+      const costoUnitario = Number(r.f12 ?? r.costo_unitario ?? 0);
+      const precioVenta = Number(r.f13 ?? r.precio_venta ?? 0);
+      const cantidadActual = Number(r.f14 ?? r.cantidad_actual ?? 0);
+      const cantidadReservada = Number(r.f15 ?? r.cantidad_reservada ?? 0);
+      const cantidadDisponible = Number(r.f16 ?? r.cantidad_disponible ?? 0);
+      const estadoSanitario = r.f17 ?? r.estado_sanitario;
+      const estadoCalculado = r.f18 ?? r.estado_calculado;
+      const almacenResumenNombre = r.f19 ?? r.almacen_resumen_nombre;
+
+      return {
+        filaNro: Number(r.f0 ?? r.fila_nro ?? 1),
+        id,
+        productoId,
+        productoNombre,
+        productoSku,
+        productoCodigoBarras,
+        categoriaNombre,
+        unidadMedidaSimbolo,
+        codigoLote,
+        fechaFabricacion,
+        fechaVencimiento,
+        diasRestantes,
+        costoUnitario,
+        precioVenta,
+        cantidadActual,
+        cantidadReservada,
+        cantidadDisponible,
+        estadoSanitario,
+        estadoCalculado,
+        almacenResumenNombre,
+        almacenesDetalle,
+        // Compatibilidad con entidades originales producto_lote
+        codigo_lote: codigoLote,
+        fecha_fabricacion: fechaFabricacion,
+        fecha_vencimiento: fechaVencimiento,
+        estado: estadoSanitario,
+        costo_unitario: costoUnitario,
         producto: {
-          negocio_id: negocioId,
-          deleted_at: null,
+          id: productoId,
+          nombre: productoNombre,
+          sku: productoSku,
         },
-        ...(productoId ? { producto_id: productoId } : {}),
-      },
-      include: {
-        producto: { select: { id: true, nombre: true, sku: true } },
-      },
-      orderBy: { fecha_vencimiento: 'asc' },
+      };
     });
+
+    if (filters?.paginate === false) {
+      return data;
+    }
+
+    return {
+      data,
+      paginacion: {
+        totalRegistros,
+        totalPaginas,
+        paginaActual: page,
+        limite: limit,
+        tieneMas: page < totalPaginas,
+      },
+    };
   }
 
   async listExpiringLots(tenant: TenantContext, overrideDias?: number) {

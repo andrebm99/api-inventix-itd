@@ -34,6 +34,29 @@ export class KardexFilterDto {
   @IsOptional()
   @IsDateString()
   fechaFin?: string;
+
+  @ApiPropertyOptional({ description: 'Búsqueda por código de comprobante, motivo, transferencia o lote' })
+  @IsOptional()
+  search?: string;
+
+  @ApiPropertyOptional({ description: 'Filtrar por número o código de lote' })
+  @IsOptional()
+  lote?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({ default: 10 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number = 10;
 }
 
 export class VentasReportFilterDto {

@@ -8,5 +8,15 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'lcov'],
+      thresholds: {
+        statements: 60,
+        branches: 45,
+        functions: 60,
+        lines: 60,
+      },
+    },
   },
 });

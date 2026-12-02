@@ -12,14 +12,18 @@ import { IamModule } from './modules/iam/iam.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { OrganizationModule } from './modules/organization/organization.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
+import { PurchaseOrdersModule } from './modules/purchase-orders/purchase-orders.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
 import { SnapshotsModule } from './modules/snapshots/snapshots.module.js';
 import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
+import { validateEnvironment } from './config/environment.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      cache: true,
+      validate: validateEnvironment,
     }),
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
@@ -34,6 +38,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
     SnapshotsModule,
     AiAssistantModule,
     ReportsModule,
+    PurchaseOrdersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

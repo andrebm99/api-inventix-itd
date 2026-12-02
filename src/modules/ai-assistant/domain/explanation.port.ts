@@ -21,9 +21,22 @@ export interface ExplanationResult {
   provider: 'gemini' | 'heuristic';
 }
 
+export interface AiProviderStatus {
+  configured: boolean;
+  provider: 'gemini' | 'heuristic';
+  model: string | null;
+}
+
+export interface AiProviderTestResult extends AiProviderStatus {
+  ok: boolean;
+  latencyMs: number | null;
+  message: string;
+}
+
 export interface ExplanationGeneratorPort {
+  getStatus(): AiProviderStatus;
+  testConnection(): Promise<AiProviderTestResult>;
   generateReplenishmentExplanation(
     input: ReplenishmentExplanationInput,
   ): Promise<ExplanationResult>;
 }
-

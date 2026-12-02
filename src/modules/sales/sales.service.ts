@@ -21,6 +21,107 @@ export class SalesService {
     });
   }
 
+  async getCajaTurno(
+    negocioId: string,
+    filters?: {
+      sucursalId?: string;
+      almacenId?: string;
+      usuarioId?: string;
+      metodoPagoId?: string;
+      estado?: string;
+      fechaDesde?: string;
+      fechaHasta?: string;
+      limite?: number;
+      offset?: number;
+    },
+  ) {
+    // 1. Ejecutar SP de Métricas Contables de Caja
+    const rawMetricas: any[] = await this.prisma.$queryRawUnsafe(
+      `CALL sp_metricas_caja_ventas(?, ?, ?, ?, ?, ?, ?)`,
+      negocioId,
+      filters?.sucursalId || null,
+      filters?.almacenId || null,
+      filters?.usuarioId || null,
+      filters?.metodoPagoId || null,
+      filters?.fechaDesde ? new Date(filters.fechaDesde) : null,
+      filters?.fechaHasta ? new Date(filters.fechaHasta) : null,
+    );
+
+    const mRow = rawMetricas?.[0] || {};
+    const metricas = {
+      totalVentasEmitidas: Number(mRow.f0 ?? mRow.total_ventas_emitidas ?? 0),
+      subtotalNeto: Number(mRow.f1 ?? mRow.subtotal_neto ?? 0),
+      impuestoTotal: Number(mRow.f2 ?? mRow.impuesto_total ?? 0),
+      montoTotalFacturado: Number(mRow.f3 ?? mRow.monto_total_facturado ?? 0),
+      montoEfectivo: Number(mRow.f4 ?? mRow.monto_efectivo_caja ?? 0),
+      montoTarjetas: Number(mRow.f5 ?? mRow.monto_tarjetas_pos ?? 0),
+      montoBilleteras: Number(mRow.f6 ?? mRow.monto_billeteras_digitales ?? 0),
+      montoTotalDigital: Number(mRow.f7 ?? mRow.monto_total_digital ?? 0),
+      totalVentasAnuladas: Number(mRow.f8 ?? mRow.total_ventas_anuladas ?? 0),
+      montoTotalAnulado: Number(mRow.f9 ?? mRow.monto_total_anulado ?? 0),
+      periodoDesde: mRow.f10 ?? mRow.periodo_desde,
+      periodoHasta: mRow.f11 ?? mRow.periodo_hasta,
+    };
+
+    // 2. Ejecutar SP de Listado Filtrado de Ventas para Grilla
+    const rawVentas: any[] = await this.prisma.$queryRawUnsafe(
+      `CALL sp_listar_ventas_pos(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      negocioId,
+      filters?.sucursalId || null,
+      filters?.almacenId || null,
+      filters?.usuarioId || null,
+      filters?.metodoPagoId || null,
+      filters?.estado || null,
+      filters?.fechaDesde ? new Date(filters.fechaDesde) : null,
+      filters?.fechaHasta ? new Date(filters.fechaHasta) : null,
+      filters?.limite || 100,
+      filters?.offset || 0,
+    );
+
+    const ventas = (rawVentas || []).map((row: any) => ({
+      filaNro: Number(row.f0 ?? row.fila_nro ?? 1),
+      id: row.f1 ?? row.id,
+      numeroComprobante: row.f2 ?? row.numero_comprobante,
+      fecha: row.f3 ?? row.fecha_venta,
+      estado: row.f4 ?? row.estado,
+      subtotal: Number(row.f5 ?? row.subtotal ?? 0),
+      descuentoGlobal: Number(row.f6 ?? row.descuento_global ?? 0),
+      impuesto: Number(row.f7 ?? row.impuesto ?? 0),
+      total: Number(row.f8 ?? row.total ?? 0),
+      sucursalId: row.f9 ?? row.sucursal_id,
+      sucursalNombre: row.f10 ?? row.sucursal_nombre,
+      almacenId: row.f11 ?? row.almacen_despacho_id,
+      almacenNombre: row.f12 ?? row.almacen_nombre,
+      usuarioId: row.f13 ?? row.usuario_id,
+      usuarioNombre: row.f14 ?? row.usuario_nombre,
+      usuarioCorreo: row.f15 ?? row.usuario_correo,
+      movimientoId: row.f16 ?? row.movimiento_id,
+      totalUnidades: Number(row.f17 ?? row.total_unidades ?? 0),
+      metodosPagoResumen: row.f18 ?? row.metodos_pago_resumen ?? '',
+    }));
+
+    const totalRegistros = rawVentas?.[0]
+      ? Number(rawVentas[0].f19 ?? rawVentas[0].total_registros ?? 0)
+      : 0;
+    const limiteEfectivo = filters?.limite ? Math.min(Math.max(filters.limite, 1), 500) : 100;
+    const offsetEfectivo = Math.max(filters?.offset || 0, 0);
+    const totalPaginas = totalRegistros > 0 ? Math.ceil(totalRegistros / limiteEfectivo) : 0;
+    const paginaActual = Math.floor(offsetEfectivo / limiteEfectivo) + 1;
+
+    return {
+      metricas,
+      ventas,
+      paginacion: {
+        totalRegistros,
+        limite: limiteEfectivo,
+        offset: offsetEfectivo,
+        totalPaginas,
+        paginaActual,
+        tieneMas: offsetEfectivo + ventas.length < totalRegistros,
+      },
+    };
+  }
+
   async listSales(
     negocioId: string,
     filters?: { sucursalId?: string; estado?: venta_estado },
@@ -108,6 +209,15 @@ export class SalesService {
     return venta;
   }
 
+  private extractErrorMessage(err: any, fallback: string): string {
+    const raw = err?.message || '';
+    const match =
+      raw.match(/Message:\s*`([^`]+)`/) ||
+      raw.match(/MESSAGE_TEXT\s*=\s*'([^']+)'/) ||
+      raw.match(/ERROR \d+ \(45000\):\s*([^\r\n]+)/);
+    return match && match[1] ? match[1].trim() : fallback;
+  }
+
   async createSale(tenant: TenantContext, dto: CreateVentaDto) {
     const almacen = await this.prisma.almacen.findFirst({
       where: {
@@ -128,184 +238,69 @@ export class SalesService {
       );
     }
 
-    const metodoPagoIds = [...new Set(dto.pagos.map((p) => p.metodoPagoId))];
-    const metodos = await this.prisma.metodo_pago.findMany({
-      where: { id: { in: metodoPagoIds }, activo: true },
-    });
-    if (metodos.length !== metodoPagoIds.length) {
-      throw new BadRequestException('Uno o más métodos de pago no existen o están inactivos');
-    }
+    const detallesJson = JSON.stringify(
+      dto.detalles.map((d) => ({
+        productoId: d.productoId,
+        loteId: d.loteId ?? null,
+        cantidad: d.cantidad,
+        precioUnitario: d.precioUnitario ?? null,
+        descuento: d.descuento ?? 0,
+      })),
+    );
 
-    let numeroComprobante = dto.numeroComprobante?.trim();
-    if (!numeroComprobante || dto.autoCorrelativo) {
-      const tipo = (dto.tipoComprobante || 'BOLETA').toUpperCase();
-      const prefix = tipo === 'FACTURA' ? 'F001' : tipo === 'TICKET' ? 'T001' : 'B001';
-      const count = await this.prisma.venta.count({
-        where: { negocio_id: tenant.negocioId },
-      });
-      numeroComprobante = `${prefix}-${String(count + 1).padStart(6, '0')}`;
-    }
+    const pagosJson = JSON.stringify(
+      dto.pagos.map((p) => ({
+        metodoPagoId: p.metodoPagoId,
+        monto: p.monto,
+        referencia: p.referencia?.trim() ?? null,
+      })),
+    );
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      let subtotal = 0;
-      const saleLines: Array<{
-        producto_id: string;
-        lote_id: string | null;
-        cantidad: number;
-        precio_unitario: number;
-        descuento: number;
-        subtotal_linea: number;
-        costo_promedio: number;
-      }> = [];
-
-      for (const item of dto.detalles) {
-        const producto = await tx.producto.findFirst({
-          where: { id: item.productoId, negocio_id: tenant.negocioId, deleted_at: null },
-        });
-        if (!producto) {
-          throw new NotFoundException(`Producto ${item.productoId} no encontrado`);
-        }
-
-        const precioUnitario = item.precioUnitario ?? Number(producto.precio_venta_base);
-        const descuento = item.descuento ?? 0;
-        const subtotalLinea = Number((item.cantidad * precioUnitario - descuento).toFixed(2));
-        if (subtotalLinea < 0) {
-          throw new BadRequestException(
-            `El descuento de línea supera el subtotal del producto "${producto.nombre}"`,
-          );
-        }
-
-        let resolvedLoteId = item.loteId ?? null;
-        if (producto.maneja_lotes && !resolvedLoteId) {
-          const fefoLote = await tx.stock_almacen.findFirst({
-            where: {
-              almacen_id: almacen.id,
-              producto_id: producto.id,
-              lote_id: { not: null },
-              cantidad_actual: { gt: 0 },
-              producto_lote: {
-                estado: { in: [producto_lote_estado.DISPONIBLE, producto_lote_estado.POR_VENCER] },
-                fecha_vencimiento: { gt: new Date() },
-              },
-            },
-            include: { producto_lote: true },
-            orderBy: { producto_lote: { fecha_vencimiento: 'asc' } },
-          });
-
-          if (fefoLote?.lote_id) {
-            resolvedLoteId = fefoLote.lote_id;
-          } else {
-            const anyActive = await tx.producto_lote.findFirst({
-              where: {
-                producto_id: producto.id,
-                estado: { in: [producto_lote_estado.DISPONIBLE, producto_lote_estado.POR_VENCER] },
-                fecha_vencimiento: { gt: new Date() },
-              },
-              orderBy: { fecha_vencimiento: 'asc' },
-            });
-            resolvedLoteId = anyActive?.id ?? null;
-          }
-        }
-
-        subtotal += subtotalLinea;
-        saleLines.push({
-          producto_id: producto.id,
-          lote_id: resolvedLoteId,
-          cantidad: item.cantidad,
-          precio_unitario: precioUnitario,
-          descuento,
-          subtotal_linea: subtotalLinea,
-          costo_promedio: Number(producto.costo_promedio ?? 0),
-        });
-      }
-
-      const descuentoGlobal = dto.descuentoGlobal ?? 0;
-      const baseImponible = Number((subtotal - descuentoGlobal).toFixed(2));
-      if (baseImponible < 0) {
-        throw new BadRequestException('El descuento global supera el subtotal de la venta');
-      }
-
-      const tasaImpuesto = dto.tasaImpuesto ?? 0;
-      const impuesto = Number((baseImponible * tasaImpuesto).toFixed(2));
-      const total = Number((baseImponible + impuesto).toFixed(2));
-
-      const totalPagado = dto.pagos.reduce((acc, p) => acc + p.monto, 0);
-      if (totalPagado + 0.01 < total) {
-        throw new BadRequestException(
-          `El monto pagado (${totalPagado.toFixed(2)}) es menor al total de la venta (${total.toFixed(2)})`,
-        );
-      }
-
-      const draftMovement = await this.inventoryService.createDraftMovementInTx(tx, {
-        negocioId: tenant.negocioId,
-        sucursalId: almacen.sucursal_id,
-        usuarioId: tenant.usuarioId,
-        tipo: movimiento_tipo.SALIDA_VENTA,
-        almacenOrigenId: almacen.id,
-        almacenDestinoId: null,
-        proveedorId: null,
-        motivo: `Venta ${numeroComprobante}`,
-        codigoTransferencia: null,
-        detalles: saleLines.map((l) => ({
-          productoId: l.producto_id,
-          loteId: l.lote_id,
-          cantidad: l.cantidad,
-          costoUnitario: l.costo_promedio,
-          descuentoUnitario: 0,
-        })),
-      });
-
-      const completedMovement = await this.inventoryService.completeMovementInTx(
-        tx,
-        tenant,
-        draftMovement.id,
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `CALL sp_registrar_venta_pos(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, @p_venta_id, @p_num_comp, @p_mov_id, @p_total)`,
+        tenant.negocioId,
+        almacen.sucursal_id,
+        dto.almacenDespachoId,
+        tenant.usuarioId,
+        dto.tipoComprobante || 'BOLETA',
+        dto.autoCorrelativo ? null : dto.numeroComprobante?.trim() || null,
+        dto.descuentoGlobal ?? 0,
+        dto.tasaImpuesto ?? 0,
+        detallesJson,
+        pagosJson,
       );
+    } catch (err: any) {
+      throw new BadRequestException(
+        this.extractErrorMessage(err, 'Error al registrar la venta en el punto de venta'),
+      );
+    }
 
-      return tx.venta.create({
-        data: {
-          negocio_id: tenant.negocioId,
-          sucursal_id: almacen.sucursal_id,
-          almacen_despacho_id: almacen.id,
-          movimiento_id: completedMovement.id,
-          usuario_id: tenant.usuarioId,
-          numero_comprobante: numeroComprobante,
-          subtotal: Number(subtotal.toFixed(2)),
-          descuento_global: descuentoGlobal,
-          impuesto,
-          total,
-          estado: venta_estado.EMITIDA,
-          detalle_venta: {
-            create: saleLines.map((l) => ({
-              producto_id: l.producto_id,
-              lote_id: l.lote_id,
-              cantidad: l.cantidad,
-              precio_unitario: l.precio_unitario,
-              descuento: l.descuento,
-              subtotal_linea: l.subtotal_linea,
-            })),
-          },
-          pago_venta: {
-            create: dto.pagos.map((p) => ({
-              metodo_pago_id: p.metodoPagoId,
-              monto: p.monto,
-              referencia: p.referencia?.trim() ?? null,
-            })),
+    const outResult = await this.prisma.$queryRawUnsafe<Array<{ venta_id: string }>>(
+      'SELECT @p_venta_id AS venta_id;',
+    );
+    const ventaId = outResult[0]?.venta_id;
+
+    if (!ventaId) {
+      throw new BadRequestException('No se pudo obtener el identificador de la venta procesada');
+    }
+
+    const created = await this.prisma.venta.findUniqueOrThrow({
+      where: { id: ventaId },
+      include: {
+        detalle_venta: {
+          include: {
+            producto: { select: { id: true, nombre: true, sku: true } },
+            producto_lote: { select: { id: true, codigo_lote: true } },
           },
         },
-        include: {
-          detalle_venta: {
-            include: {
-              producto: { select: { id: true, nombre: true, sku: true } },
-            },
-          },
-          pago_venta: {
-            include: { metodo_pago: { select: { id: true, nombre: true } } },
-          },
-          movimiento: {
-            select: { id: true, tipo: true, estado: true },
-          },
+        pago_venta: {
+          include: { metodo_pago: { select: { id: true, nombre: true } } },
         },
-      });
+        movimiento: {
+          select: { id: true, tipo: true, estado: true },
+        },
+      },
     });
 
     this.eventEmitter.emit('sales.sale.created', {
@@ -319,58 +314,58 @@ export class SalesService {
   }
 
   async cancelSale(tenant: TenantContext, id: string, dto?: AnularVentaDto) {
-    const result = await this.prisma.$transaction(async (tx) => {
-      const venta = await tx.venta.findFirst({
-        where: { id, negocio_id: tenant.negocioId },
-      });
-      if (!venta) {
-        throw new NotFoundException('Venta no encontrada');
-      }
-      if (venta.estado === venta_estado.ANULADA) {
-        throw new BadRequestException('La venta ya fue anulada');
-      }
+    const motivo = dto?.motivo?.trim() || '';
 
-      // Validar ventana máxima de 24 horas desde la emisión
-      const saleDate = venta.fecha_venta ? new Date(venta.fecha_venta).getTime() : 0;
-      const hoursElapsed = (Date.now() - saleDate) / (1000 * 60 * 60);
-      if (hoursElapsed > 24) {
-        throw new BadRequestException(
-          'Solo se pueden anular comprobantes dentro de las primeras 24 horas posteriores a su emisión.',
-        );
-      }
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `CALL sp_anular_venta(?, ?, ?, ?, @p_mov_reverso_id)`,
+        id,
+        tenant.negocioId,
+        tenant.usuarioId,
+        motivo,
+      );
+    } catch (err: any) {
+      throw new BadRequestException(
+        this.extractErrorMessage(err, 'Error al anular el comprobante de venta'),
+      );
+    }
 
-      // Validar justificación obligatoria con mínimo 30 caracteres
-      const motivo = dto?.motivo?.trim();
-      if (!motivo || motivo.length < 30) {
-        throw new BadRequestException(
-          'La justificación de anulación es obligatoria y debe tener un mínimo de 30 caracteres explicativos.',
-        );
-      }
+    const outResult = await this.prisma.$queryRawUnsafe<Array<{ mov_reverso_id: string | null }>>(
+      'SELECT @p_mov_reverso_id AS mov_reverso_id;',
+    );
+    const movReversoId = outResult[0]?.mov_reverso_id;
 
-      let reversalResult: unknown = null;
-      if (venta.movimiento_id) {
-        reversalResult = await this.inventoryService.cancelMovementInTx(
-          tx,
-          tenant,
-          venta.movimiento_id,
-          motivo,
-        );
-      }
-
-      const ventaAnulada = await tx.venta.update({
-        where: { id },
-        data: { estado: venta_estado.ANULADA },
-      });
-
-      return { venta: ventaAnulada, movimientoReversion: reversalResult };
+    const ventaAnulada = await this.prisma.venta.findUniqueOrThrow({
+      where: { id },
+      include: {
+        detalle_venta: {
+          include: {
+            producto: { select: { id: true, nombre: true, sku: true } },
+            producto_lote: { select: { id: true, codigo_lote: true } },
+          },
+        },
+        pago_venta: {
+          include: { metodo_pago: { select: { id: true, nombre: true } } },
+        },
+        movimiento: {
+          select: { id: true, tipo: true, estado: true },
+        },
+      },
     });
+
+    const movimientoReversion = movReversoId
+      ? await this.prisma.movimiento.findUnique({
+          where: { id: movReversoId },
+          include: { detalle_movimiento: true },
+        })
+      : null;
 
     this.eventEmitter.emit('sales.sale.cancelled', {
       negocioId: tenant.negocioId,
       ventaId: id,
     });
 
-    return result;
+    return { venta: ventaAnulada, movimientoReversion };
   }
 }
 

@@ -64,6 +64,8 @@ async function bootstrap(): Promise<void> {
 
   const port = configService.get<number>('PORT') ?? 3000;
   await app.listen(port);
+  console.log(`La api corre en http://localhost:${port}`);
+  console.log(`La swagger corre en http://localhost:${port}/docs`)
 }
 
 await bootstrap();

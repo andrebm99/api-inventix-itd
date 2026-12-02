@@ -1,6 +1,11 @@
-import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { JwtPayload } from '../../core/types/auth.types.js';
 import type { LoginDto } from './dto/login.dto.js';
@@ -13,7 +18,6 @@ export class AuthService {
     private readonly jwtService: JwtService,
   ) {}
 
-  /** Registra un usuario, cifra su contraseña y genera su token de acceso. */
   async register(dto: RegisterDto) {
     const email = dto.correo.trim().toLowerCase();
     const existing = await this.prisma.usuario.findFirst({
@@ -46,7 +50,6 @@ export class AuthService {
     };
   }
 
-  /** Valida las credenciales y devuelve el token, el usuario y sus negocios. */
   async login(dto: LoginDto) {
     const email = dto.correo.trim().toLowerCase();
     const usuario = await this.prisma.usuario.findFirst({
@@ -61,7 +64,10 @@ export class AuthService {
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
-    const passwordValid = await bcrypt.compare(dto.password, usuario.password_hash);
+    const passwordValid = await bcrypt.compare(
+      dto.password,
+      usuario.password_hash,
+    );
     if (!passwordValid) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
@@ -85,7 +91,6 @@ export class AuthService {
     };
   }
 
-  /** Obtiene el perfil del usuario y los negocios a los que pertenece. */
   async getProfile(usuarioId: string) {
     const usuario = await this.prisma.usuario.findFirstOrThrow({
       where: { id: usuarioId, deleted_at: null },
@@ -101,7 +106,6 @@ export class AuthService {
     return { usuario, negocios };
   }
 
-  /** Lista los negocios activos del usuario con su rol y permisos. */
   private async getUserBusinesses(usuarioId: string) {
     const memberships = await this.prisma.usuario_negocio.findMany({
       where: {
@@ -143,13 +147,16 @@ export class AuthService {
     }));
   }
 
-  /** Genera un JWT con los datos básicos del usuario. */
-  private signToken(usuario: { id: string; correo: string; nombre: string }): Promise<string> {
+  private signToken(usuario: {
+    id: string;
+    correo: string;
+    nombre: string;
+  }): Promise<string> {
     const payload: JwtPayload = {
       sub: usuario.id,
       correo: usuario.correo,
       nombre: usuario.nombre,
     };
-    return this.jwtService.signAsync(payload);
+    return this.jwtService.signAsync(payload, { jwtid: randomUUID() });
   }
 }

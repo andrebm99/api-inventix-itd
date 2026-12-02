@@ -8,7 +8,7 @@ Backend modular en **NestJS 12**, **Prisma ORM 6.19**, **MySQL 8.0** y **Gemini 
 
 * **API Base:** `http://localhost:3000/api/v1`
 * **Documentación Swagger / OpenAPI:** `http://localhost:3000/docs`
-* **Base de Datos:** MySQL 8.0 en puerto `4000` (Base de datos: `inventixs`)
+* **Base de Datos:** MySQL 8.0 (base definida en `DATABASE_URL`)
 * **Frontend Conectado:** `http://localhost:5173` (`frontend_inventix_itd`)
 
 ---
@@ -36,10 +36,14 @@ El sistema cuenta con datos de demostración precargados (`Bodega InventiX Demo`
 
 ```env
 PORT=3000
-DATABASE_URL="mysql://root:12345678@localhost:4000/inventixs"
-JWT_SECRET="inventics_super_secret_jwt_key_2026_dev_mode"
+DATABASE_URL="mysql://root:12345678@localhost:3306/inventix"
+JWT_SECRET="replace-with-at-least-32-random-characters"
 JWT_EXPIRES_IN="7d"
-GEMINI_API_KEY="" # Opcional: si no se define, activa fallback determinístico ROP + ABC
+JWT_ISSUER="inventix-api"
+JWT_AUDIENCE="inventix-frontend"
+GEMINI_API_KEY="" # Clave de Google AI Studio; vacía activa el fallback determinístico
+GEMINI_MODEL="gemini-3.5-flash-lite"
+GEMINI_TIMEOUT_MS=15000
 ```
 
 ---
@@ -49,6 +53,16 @@ GEMINI_API_KEY="" # Opcional: si no se define, activa fallback determinístico R
 ```bash
 # Instalar dependencias
 npm install
+
+# Generar un secreto JWT local seguro y comprobar firma/verificación
+npm run auth:secret
+npm run auth:check
+
+# Tras colocar GEMINI_API_KEY en .env, validar una llamada real
+npm run gemini:check
+
+# Sincronizar tablas e instalar procedimientos almacenados
+npm run db:setup
 
 # Iniciar en modo desarrollo (recarga en caliente)
 npm run start:dev
