@@ -158,8 +158,9 @@ sp_block: BEGIN
             -- Reiniciar explícitamente el lote resuelto en cada iteración
             SET v_resolved_lote_id = NULLIF(TRIM(v_det_lote_id), '');
 
-            -- Si es salida/traslado sin lote explícito y el producto maneja lotes, aplicar FEFO
-            IF v_resolved_lote_id IS NULL AND v_maneja_lotes = 1 AND v_almacen_origen_id IS NOT NULL THEN
+            -- Si no se indicó un lote, resolver por FEFO cualquier existencia lotificada.
+            -- También cubre productos con lotes físicos aunque maneja_lotes sea falso.
+            IF v_resolved_lote_id IS NULL AND v_almacen_origen_id IS NOT NULL THEN
                 SET v_resolved_lote_id = (
                     SELECT sa.lote_id
                       FROM stock_almacen sa
