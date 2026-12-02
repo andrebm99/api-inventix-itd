@@ -1,6 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { almacen_tipo, movimiento_tipo, producto_lote_estado, venta_estado } from '@prisma/client';
+import {
+  almacen_tipo,
+  movimiento_tipo,
+  producto_lote_estado,
+  venta_estado,
+} from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TenantContext } from '../../core/types/auth.types.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -103,9 +112,12 @@ export class SalesService {
     const totalRegistros = rawVentas?.[0]
       ? Number(rawVentas[0].f19 ?? rawVentas[0].total_registros ?? 0)
       : 0;
-    const limiteEfectivo = filters?.limite ? Math.min(Math.max(filters.limite, 1), 500) : 100;
+    const limiteEfectivo = filters?.limite
+      ? Math.min(Math.max(filters.limite, 1), 500)
+      : 100;
     const offsetEfectivo = Math.max(filters?.offset || 0, 0);
-    const totalPaginas = totalRegistros > 0 ? Math.ceil(totalRegistros / limiteEfectivo) : 0;
+    const totalPaginas =
+      totalRegistros > 0 ? Math.ceil(totalRegistros / limiteEfectivo) : 0;
     const paginaActual = Math.floor(offsetEfectivo / limiteEfectivo) + 1;
 
     return {
@@ -229,51 +241,107 @@ export class SalesService {
       producto_lote_estado.POR_VENCER,
     ]);
 
-    return Promise.all(
-      dto.detalles.map(async (detail) => {
-        if (detail.loteId) {
-          return detail;
-        }
+    const requestedByProduct = dto.detalles.reduce((totals, detail) => {
+      totals.set(
+        detail.productoId,
+        (totals.get(detail.productoId) ?? 0) + detail.cantidad,
+      );
+      return totals;
+    }, new Map<string, number>());
 
-        const stocks = await this.prisma.stock_almacen.findMany({
-          where: {
-            almacen_id: dto.almacenDespachoId,
-            producto_id: detail.productoId,
-            cantidad_actual: { gt: 0 },
-          },
-          include: {
-            producto_lote: {
-              select: { estado: true, fecha_vencimiento: true },
+    const stocksByProduct = new Map<string, any[]>();
+
+    await Promise.all(
+      [...requestedByProduct.entries()].map(
+        async ([productoId, requestedQuantity]) => {
+          const stocks = await this.prisma.stock_almacen.findMany({
+            where: {
+              almacen_id: dto.almacenDespachoId,
+              producto_id: productoId,
+              cantidad_actual: { gt: 0 },
             },
-          },
-        });
+            include: {
+              producto: { select: { nombre: true, sku: true } },
+              producto_lote: {
+                select: { estado: true, fecha_vencimiento: true },
+              },
+            },
+          });
 
-        const selectedStock = stocks
-          .filter(
+          const saleableStocks = stocks.filter(
             (stock) =>
-              stock.cantidad_actual - stock.cantidad_reservada >= detail.cantidad &&
-              (!stock.producto_lote ||
-                (stock.producto_lote.estado !== null &&
-                  saleableLotStates.has(stock.producto_lote.estado))),
-          )
-          .sort((left, right) => {
-            // FEFO: primero los registros con lote y luego el vencimiento más próximo.
-            if (left.lote_id && !right.lote_id) return -1;
-            if (!left.lote_id && right.lote_id) return 1;
+              !stock.producto_lote ||
+              (stock.producto_lote.estado !== null &&
+                saleableLotStates.has(stock.producto_lote.estado)),
+          );
+          const availableQuantity = saleableStocks.reduce(
+            (total, stock) =>
+              total +
+              Math.max(0, stock.cantidad_actual - stock.cantidad_reservada),
+            0,
+          );
 
-            const leftExpiry =
-              left.producto_lote?.fecha_vencimiento.getTime() ?? Number.MAX_SAFE_INTEGER;
-            const rightExpiry =
-              right.producto_lote?.fecha_vencimiento.getTime() ?? Number.MAX_SAFE_INTEGER;
-            return leftExpiry - rightExpiry;
-          })[0];
+          if (requestedQuantity > availableQuantity) {
+            const product = saleableStocks[0]?.producto ?? stocks[0]?.producto;
+            const label = product
+              ? `${product.sku} - ${product.nombre}`
+              : productoId;
+            throw new BadRequestException(
+              `Stock insuficiente para "${label}" en el almacén seleccionado. Disponible: ${availableQuantity}; solicitado: ${requestedQuantity}.`,
+            );
+          }
 
-        return {
-          ...detail,
-          loteId: selectedStock?.lote_id ?? undefined,
-        };
-      }),
+          stocksByProduct.set(productoId, saleableStocks);
+        },
+      ),
     );
+
+    return dto.detalles.map((detail) => {
+      const stocks = stocksByProduct.get(detail.productoId) ?? [];
+
+      const selectedStock = stocks
+        .filter(
+          (stock) =>
+            (!detail.loteId || stock.lote_id === detail.loteId) &&
+            stock.cantidad_actual - stock.cantidad_reservada >=
+              detail.cantidad &&
+            (!stock.producto_lote ||
+              (stock.producto_lote.estado !== null &&
+                saleableLotStates.has(stock.producto_lote.estado))),
+        )
+        .sort((left, right) => {
+          // FEFO: primero los registros con lote y luego el vencimiento más próximo.
+          if (left.lote_id && !right.lote_id) return -1;
+          if (!left.lote_id && right.lote_id) return 1;
+
+          const leftExpiry =
+            left.producto_lote?.fecha_vencimiento.getTime() ??
+            Number.MAX_SAFE_INTEGER;
+          const rightExpiry =
+            right.producto_lote?.fecha_vencimiento.getTime() ??
+            Number.MAX_SAFE_INTEGER;
+          return leftExpiry - rightExpiry;
+        })[0];
+
+      if (!selectedStock) {
+        const product = stocks[0]?.producto;
+        const label = product
+          ? `${product.sku} - ${product.nombre}`
+          : detail.productoId;
+        throw new BadRequestException(
+          `No existe una existencia disponible con ${detail.cantidad} unidades para "${label}"${
+            detail.loteId ? ' en el lote seleccionado' : ''
+          }.`,
+        );
+      }
+
+      selectedStock.cantidad_actual -= detail.cantidad;
+
+      return {
+        ...detail,
+        loteId: selectedStock.lote_id ?? undefined,
+      };
+    });
   }
 
   async createSale(tenant: TenantContext, dto: CreateVentaDto) {
@@ -287,7 +355,9 @@ export class SalesService {
     });
 
     if (!almacen) {
-      throw new NotFoundException('Almacén de despacho no encontrado en este negocio');
+      throw new NotFoundException(
+        'Almacén de despacho no encontrado en este negocio',
+      );
     }
 
     if (almacen.tipo === almacen_tipo.MERMAS_CUARENTENA) {
@@ -331,17 +401,22 @@ export class SalesService {
       );
     } catch (err: any) {
       throw new BadRequestException(
-        this.extractErrorMessage(err, 'Error al registrar la venta en el punto de venta'),
+        this.extractErrorMessage(
+          err,
+          'Error al registrar la venta en el punto de venta',
+        ),
       );
     }
 
-    const outResult = await this.prisma.$queryRawUnsafe<Array<{ venta_id: string }>>(
-      'SELECT @p_venta_id AS venta_id;',
-    );
+    const outResult = await this.prisma.$queryRawUnsafe<
+      Array<{ venta_id: string }>
+    >('SELECT @p_venta_id AS venta_id;');
     const ventaId = outResult[0]?.venta_id;
 
     if (!ventaId) {
-      throw new BadRequestException('No se pudo obtener el identificador de la venta procesada');
+      throw new BadRequestException(
+        'No se pudo obtener el identificador de la venta procesada',
+      );
     }
 
     const created = await this.prisma.venta.findUniqueOrThrow({
@@ -385,13 +460,16 @@ export class SalesService {
       );
     } catch (err: any) {
       throw new BadRequestException(
-        this.extractErrorMessage(err, 'Error al anular el comprobante de venta'),
+        this.extractErrorMessage(
+          err,
+          'Error al anular el comprobante de venta',
+        ),
       );
     }
 
-    const outResult = await this.prisma.$queryRawUnsafe<Array<{ mov_reverso_id: string | null }>>(
-      'SELECT @p_mov_reverso_id AS mov_reverso_id;',
-    );
+    const outResult = await this.prisma.$queryRawUnsafe<
+      Array<{ mov_reverso_id: string | null }>
+    >('SELECT @p_mov_reverso_id AS mov_reverso_id;');
     const movReversoId = outResult[0]?.mov_reverso_id;
 
     const ventaAnulada = await this.prisma.venta.findUniqueOrThrow({
@@ -427,4 +505,3 @@ export class SalesService {
     return { venta: ventaAnulada, movimientoReversion };
   }
 }
-

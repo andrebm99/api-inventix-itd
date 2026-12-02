@@ -11,7 +11,11 @@ function createSubject() {
     $queryRawUnsafe: vi.fn(),
   };
   const eventEmitter = { emit: vi.fn() };
-  const service = new SalesService(prisma as never, {} as never, eventEmitter as never);
+  const service = new SalesService(
+    prisma as never,
+    {} as never,
+    eventEmitter as never,
+  );
   return { service, prisma, eventEmitter };
 }
 
@@ -90,5 +94,51 @@ describe('SalesService', () => {
         cantidad: 1,
       }),
     ]);
+  });
+
+  it('rechaza una venta cuya cantidad supera el stock disponible', async () => {
+    const { service, prisma } = createSubject();
+    prisma.almacen.findFirst.mockResolvedValue({
+      id: 'warehouse-1',
+      sucursal_id: 'branch-1',
+      tipo: almacen_tipo.PRINCIPAL,
+      sucursal: { id: 'branch-1' },
+    });
+    prisma.stock_almacen.findMany.mockResolvedValue([
+      {
+        lote_id: 'lot-1',
+        cantidad_actual: 50,
+        cantidad_reservada: 0,
+        producto: { sku: 'PRD-0001', nombre: 'Papa' },
+        producto_lote: {
+          estado: producto_lote_estado.DISPONIBLE,
+          fecha_vencimiento: new Date('2027-06-30T00:00:00.000Z'),
+        },
+      },
+    ]);
+
+    await expect(
+      service.createSale(
+        {
+          negocioId: 'business-1',
+          usuarioId: 'user-1',
+          rol: { id: 'role-1', nombre: 'PROPIETARIO', nivelJerarquia: 100 },
+          permisos: [],
+          config: null,
+        },
+        {
+          almacenDespachoId: 'warehouse-1',
+          autoCorrelativo: true,
+          detalles: [
+            { productoId: 'product-1', cantidad: 7500, precioUnitario: 4 },
+          ],
+          pagos: [{ metodoPagoId: 'cash-1', monto: 30000 }],
+        },
+      ),
+    ).rejects.toThrow(
+      'Stock insuficiente para "PRD-0001 - Papa" en el almacén seleccionado. Disponible: 50; solicitado: 7500.',
+    );
+
+    expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 });
