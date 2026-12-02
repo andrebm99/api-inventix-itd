@@ -72,10 +72,9 @@ BEGIN
 
     SET v_sku = COALESCE(NULLIF(TRIM(v_sku), ''), LEFT(p_producto_id, 8));
 
-    -- Si el producto no maneja lotes, forzar lote a NULL
-    IF v_maneja_lotes = 0 THEN
-        SET v_lote_limpio = NULL;
-    END IF;
+    -- `maneja_lotes` define si el lote es obligatorio, pero no debe borrar un
+    -- lote explícito. Existen productos históricos con esa bandera desactivada
+    -- que sí tienen stock físico lotificado; ignorar el lote impediría venderlos.
 
     -- Si el producto exige lotes y es una salida, el lote es obligatorio
     IF v_maneja_lotes = 1 AND v_lote_limpio IS NULL AND p_delta < 0 THEN
