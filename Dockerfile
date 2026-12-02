@@ -10,7 +10,7 @@ WORKDIR /app
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN --mount=type=cache,id=inventix-api-npm,target=/root/.npm npm ci
 
 COPY prisma ./prisma
 COPY prisma.config.ts ./
@@ -29,7 +29,7 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 COPY prisma.config.ts ./
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev \
+RUN --mount=type=cache,id=inventix-api-npm,target=/root/.npm npm ci --omit=dev \
     && DATABASE_URL="mysql://docker-build:docker-build@localhost:3306/inventix" npx prisma generate
 
 FROM base AS runtime
