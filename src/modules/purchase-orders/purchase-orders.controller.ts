@@ -30,7 +30,7 @@ export class PurchaseOrdersController {
   /**
    * 1. Listar órdenes con paginación y ordenamiento según página
    */
-  @TenantAuth('movimiento:read')
+  @TenantAuth('inventario:read')
   @Get()
   @ApiOperation({ summary: 'Listar órdenes de compra con paginación y filtros' })
   listOrders(
@@ -43,7 +43,7 @@ export class PurchaseOrdersController {
   /**
    * 2. Detalle de la orden: separado y agrupado por proveedores afines
    */
-  @TenantAuth('movimiento:read')
+  @TenantAuth('inventario:read')
   @Get(':id')
   @ApiOperation({
     summary: 'Obtener detalle de la orden con productos agrupados por proveedor sugerido',
@@ -58,7 +58,7 @@ export class PurchaseOrdersController {
   /**
    * 3. Cambio de estado de la orden (PENDIENTE, APROBADA, PROCESADA, CANCELADA)
    */
-  @TenantAuth('movimiento:approve')
+  @TenantAuth('inventario:approve')
   @Patch(':id/estado')
   @ApiOperation({ summary: 'Actualizar estado de la orden de compra' })
   updateOrderStatus(
@@ -72,7 +72,7 @@ export class PurchaseOrdersController {
   /**
    * 4. Cambio de proveedor dentro de los productos (detalle)
    */
-  @TenantAuth('movimiento:write')
+  @TenantAuth('inventario:write')
   @Patch(':orderId/items/:itemId/proveedor')
   @ApiOperation({ summary: 'Cambiar el proveedor sugerido de un producto de la orden' })
   updateItemSupplier(
@@ -87,7 +87,7 @@ export class PurchaseOrdersController {
   /**
    * 5. Cambio de cantidades de los productos (detalle)
    */
-  @TenantAuth('movimiento:write')
+  @TenantAuth('inventario:write')
   @Patch(':orderId/items/:itemId/cantidad')
   @ApiOperation({ summary: 'Modificar la cantidad planificada de un producto de la orden' })
   updateItemQuantity(
@@ -102,7 +102,7 @@ export class PurchaseOrdersController {
   /**
    * 6. Cambio de costo de los productos (detalle)
    */
-  @TenantAuth('movimiento:write')
+  @TenantAuth('inventario:write')
   @Patch(':orderId/items/:itemId/costo')
   @ApiOperation({ summary: 'Modificar el costo unitario estimado de un producto de la orden' })
   updateItemCost(
@@ -117,7 +117,7 @@ export class PurchaseOrdersController {
   /**
    * 7. Agregar producto a la orden de compra pendiente del día (o crearla)
    */
-  @TenantAuth('movimiento:write')
+  @TenantAuth('inventario:write')
   @Post('items')
   @ApiOperation({ summary: 'Agregar un producto a la orden de compra pendiente consolidada' })
   addItemToOrder(
